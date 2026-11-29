@@ -234,7 +234,8 @@ async fn send_api_request<T: Serialize>(
 
 async fn fetch_health_data() -> Result<BasisHealthResponse, String> {
     let health_port = env::var("HEALTH_PORT").unwrap_or_else(|_| "10666".to_string());
-    let api_url = format!("http://localhost:{}/health", health_port);
+    let health_host = env::var("HEALTH_HOST").unwrap_or_else(|_| "localhost".to_string());
+    let api_url = format!("http://{}:{}/health", health_host, health_port);
 
     info!("Fetching health data from: {}", api_url);
 
