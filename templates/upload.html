@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ i18n.title }} - {{ i18n.upload_title }}</title>
+    <style>
+        :root { color-scheme: light; --bg:#f3f6fb; --panel:#fff; --text:#172033; --muted:#64748b; --line:#dbe3ef; --primary:#2563eb; --danger:#dc2626; }
+        * { box-sizing:border-box; }
+        body { font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin:0; padding:24px; background:var(--bg); color:var(--text); }
+        .container { max-width:640px; margin:auto; }
+        .topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+        h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
+        .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; }
+        .flex { display:flex; gap:10px; align-items:center; }
+        button, select, input { font:inherit; }
+        button { background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+        button:hover { filter:brightness(.92); } button:disabled { opacity:.55; cursor:wait; }
+        input, select { border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; max-width:100%; width:100%; }
+        input:focus, select:focus, button:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+        .form-group { margin-bottom:12px; display:flex; flex-direction:column; gap:5px; }
+        .muted { color:var(--muted); font-size:.88rem; }
+        .notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; }
+        .notice.error { background:#fef2f2; color:#b91c1c; }
+        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header class="topbar">
+        <h1>📚 {{ i18n.upload_title }}</h1>
+        <div class="flex"><a href="/">Monitor</a></div>
+    </header>
+    <section class="section">
+        <p class="muted">{{ i18n.upload_desc }}</p>
+        <form id="f">
+            <div class="form-group">
+                <label for="account">{{ i18n.upload_account_label }}</label>
+                <input id="account" required autocomplete="username">
+            </div>
+            <div class="form-group">
+                <label for="password">{{ i18n.upload_password_label }}</label>
+                <input id="password" type="password" required autocomplete="current-password">
+            </div>
+            <div class="form-group">
+                <label for="mode">{{ i18n.upload_kind_label }}</label>
+                <select id="mode">
+                    <option value="0">{{ i18n.upload_kind_avatar }}</option>
+                    <option value="1">{{ i18n.upload_kind_world }}</option>
+                    <option value="2">{{ i18n.upload_kind_prop }}</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="file">{{ i18n.upload_file_label }}</label>
+                <input id="file" type="file" accept=".bee" required>
+            </div>
+            <div class="form-group">
+                <label for="bundlePassword">{{ i18n.upload_bundle_password_label }}</label>
+                <input id="bundlePassword" type="password" autocomplete="off">
+            </div>
+            <button type="submit" id="submit">{{ i18n.upload_button }}</button>
+        </form>
+        <div id="result" class="notice" style="display:none"></div>
+    </section>
+</div>
+<script>
+// The proof is computed here in the browser with WebCrypto, using the exact
+// derivation of the Basis client (PBKDF2-HMAC-SHA256 x210000 -> "Client Key"
+// HMAC -> stored key -> HMAC over name + separator + nonce), so the password
+// itself never leaves this page.
+const enc = new TextEncoder();
+function b64(bytes){ let s=''; bytes.forEach(function(b){ s+=String.fromCharCode(b); }); return btoa(s); }
+function unb64(text){ const s=atob(text); const out=new Uint8Array(s.length); for(let i=0;i<s.length;i++) out[i]=s.charCodeAt(i); return out; }
+async function hmac(keyBytes, dataBytes){
+ const key = await crypto.subtle.importKey('raw', keyBytes, {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+ return new Uint8Array(await crypto.subtle.sign('HMAC', key, dataBytes));
+}
+async function computeProof(password, saltB64, nonceB64, normalizedAccount){
+ const salt = unb64(saltB64);
+ const material = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+ const salted = new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2', salt: salt, iterations: 210000, hash:'SHA-256'}, material, 256));
+ const clientKey = await hmac(salted, enc.encode('Client Key'));
+ const storedKey = new Uint8Array(await crypto.subtle.digest('SHA-256', clientKey));
+ const signature = await hmac(storedKey, enc.encode(normalizedAccount + '\\n' + nonceB64));
+ const proof = new Uint8Array(32);
+ for(let i=0;i<32;i++) proof[i] = clientKey[i] ^ signature[i];
+ return b64(proof);
+}
+document.getElementById('f').addEventListener('submit', async function(ev){
+ ev.preventDefault();
+ const result = document.getElementById('result');
+ const submit = document.getElementById('submit');
+ result.style.display = 'block';
+ result.className = 'notice';
+ result.textContent = 'Working...';
+ submit.disabled = true;
+ try {
+  const accountRaw = document.getElementById('account').value.trim();
+  const normalized = accountRaw.toLowerCase();
+  const password = document.getElementById('password').value;
+  const chResp = await fetch('/upload/challenge', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw})});
+  if(!chResp.ok) throw new Error('challenge was rejected (' + chResp.status + ')');
+  const ch = await chResp.json();
+  const proof = await computeProof(password, ch.salt, ch.nonce, normalized);
+  // Authentication is settled before the file moves: the dashboard asks the
+  // server to verify the proof and only then receives a single-use upload
+  // ticket. If verification fails, no file is ever sent.
+  const vResp = await fetch('/upload/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw, nonce: ch.nonce, proof: proof})});
+  if(!vResp.ok) throw new Error('sign-in was rejected (' + vResp.status + ')');
+  const v = await vResp.json();
+  const form = new FormData();
+  form.append('account', accountRaw);
+  form.append('ticket', v.ticket);
+  form.append('mode', document.getElementById('mode').value);
+  form.append('bundlePassword', document.getElementById('bundlePassword').value);
+  form.append('file', document.getElementById('file').files[0]);
+  const up = await fetch('/upload', {method:'POST', body: form});
+  const text = await up.text();
+  if(!up.ok) result.className = 'notice error';
+  result.textContent = (up.ok ? 'Done: ' : 'Failed (' + up.status + '): ') + text;
+ } catch(err) {
+  result.className = 'notice error';
+  result.textContent = 'Failed: ' + err.message;
+ } finally {
+  submit.disabled = false;
+ }
+});
+</script>
+</body>
+</html>
