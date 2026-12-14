@@ -56,6 +56,11 @@ struct LocaleDict {
     upload_file_label: String,
     upload_bundle_password_label: String,
     upload_button: String,
+    upload_working: String,
+    upload_done: String,
+    upload_failed: String,
+    upload_challenge_rejected: String,
+    upload_signin_rejected: String,
 }
 
 #[derive(Template)]

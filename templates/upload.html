@@ -20,7 +20,7 @@
         input:focus, select:focus, button:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
         .form-group { margin-bottom:12px; display:flex; flex-direction:column; gap:5px; }
         .muted { color:var(--muted); font-size:.88rem; }
-        .notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; }
+        .notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
         .notice.error { background:#fef2f2; color:#b91c1c; }
         @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
     </style>
@@ -92,21 +92,21 @@ document.getElementById('f').addEventListener('submit', async function(ev){
  const submit = document.getElementById('submit');
  result.style.display = 'block';
  result.className = 'notice';
- result.textContent = 'Working...';
+ result.textContent = '{{ i18n.upload_working }}';
  submit.disabled = true;
  try {
   const accountRaw = document.getElementById('account').value.trim();
   const normalized = accountRaw.toLowerCase();
   const password = document.getElementById('password').value;
   const chResp = await fetch('/upload/challenge', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw})});
-  if(!chResp.ok) throw new Error('challenge was rejected (' + chResp.status + ')');
+  if(!chResp.ok) throw new Error('{{ i18n.upload_challenge_rejected }} (' + chResp.status + ')');
   const ch = await chResp.json();
   const proof = await computeProof(password, ch.salt, ch.nonce, normalized);
   // Authentication is settled before the file moves: the dashboard asks the
   // server to verify the proof and only then receives a single-use upload
   // ticket. If verification fails, no file is ever sent.
   const vResp = await fetch('/upload/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw, nonce: ch.nonce, proof: proof})});
-  if(!vResp.ok) throw new Error('sign-in was rejected (' + vResp.status + ')');
+  if(!vResp.ok) throw new Error('{{ i18n.upload_signin_rejected }} (' + vResp.status + ')');
   const v = await vResp.json();
   const form = new FormData();
   form.append('account', accountRaw);
@@ -117,10 +117,10 @@ document.getElementById('f').addEventListener('submit', async function(ev){
   const up = await fetch('/upload', {method:'POST', body: form});
   const text = await up.text();
   if(!up.ok) result.className = 'notice error';
-  result.textContent = (up.ok ? 'Done: ' : 'Failed (' + up.status + '): ') + text;
+  result.textContent = (up.ok ? '{{ i18n.upload_done }}: ' : '{{ i18n.upload_failed }} (' + up.status + '): ') + text;
  } catch(err) {
   result.className = 'notice error';
-  result.textContent = 'Failed: ' + err.message;
+  result.textContent = '{{ i18n.upload_failed }}: ' + err.message;
  } finally {
   submit.disabled = false;
  }
