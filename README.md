@@ -10,39 +10,52 @@ A lightweight Rust/Axum dashboard for monitoring and managing a Basis Server.
 - Player search, responsive tables, optional five-second auto-refresh, URL/delay validation, and visible request-error feedback.
 - Docker image and Docker Compose deployment support.
 
-## Live Demo
-
-http://maru.marusankakusikakuonline.com/
-
 ## Endpoints
 
 - `/` — health dashboard
 - `/api/health` — HTML health card
 - `/api/health/json` — JSON health data
 - `/admin` — administrative panel
+- `/upload` — default-library item upload page (AccountServ bridge)
 
 ## Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `4000` | Dashboard HTTP port |
-| `HEALTH_PORT` | `10666` | Basis health endpoint port |
+| `HEALTH_URL` | `http://localhost:10666/health` | Full Basis health endpoint URL; overrides `HEALTH_HOST`/`HEALTH_PORT` |
+| `HEALTH_HOST` | `localhost` | Basis health endpoint host used when `HEALTH_URL` is not set |
+| `HEALTH_PORT` | `10666` | Basis health port used when `HEALTH_URL` is not set |
 | `API_URL_BASE` | `http://localhost:10667` | Basis admin API base URL |
-| `API_BEARER_TOKEN` | `default_token` | Bearer token used for internal Basis API requests |
+| `API_BEARER_TOKEN` | required for admin actions | Server-side credential for dashboard-to-Basis API requests; there is no insecure default |
 | `RUST_LOG` | `info` | Rust tracing filter |
 
 ## Docker Compose
 
-See [compose.yaml](./compose.yaml) for a working example. The dashboard shares the Basis Server network namespace so it can reach the health and admin API ports on localhost.
+See [compose.yaml](./compose.yaml) for a same-stack deployment. The dashboard
+and Basis server use the normal Compose network; the dashboard has its own
+port mapping and does not share the Basis container's network namespace.
+Configure `HEALTH_URL` and `API_URL_BASE` with addresses reachable from the
+dashboard container. In separate Coolify resources, connect both resources to
+a private Docker network or use private service addresses.
 
 ```bash
+export BASIS_API_TOKEN=<token>
 docker compose up -d --build
 docker compose logs -f marusansi-basis-dashboard
 ```
 
-## Security
+## Security and central authentication
 
-The dashboard's administrative routes can issue commands to the Basis Server. Do not expose `/admin` directly to the public internet without an authentication layer and HTTPS (for example, an authenticated reverse proxy or private VPN). `API_BEARER_TOKEN` authenticates dashboard-to-Basis API requests; it does **not** itself authenticate visitors to the dashboard.
+The dashboard's administrative routes can issue commands to the Basis Server.
+They are **not yet protected by central AccountServ/OIDC visitor authentication**.
+Do not expose `/admin` or its management endpoints to the public internet until
+the OIDC login/session integration is complete, or protect them with a trusted
+authentication gateway and HTTPS in the meantime.
+
+`API_BEARER_TOKEN` authenticates dashboard-to-Basis API requests; it does not
+authenticate dashboard visitors. The permissive cross-origin CORS policy has
+been removed because the dashboard UI uses same-origin requests.
 
 ## Development
 
