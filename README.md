@@ -12,7 +12,7 @@ A lightweight Rust/Axum dashboard for monitoring and managing a Basis Server.
 
 ## Live Demo
 
-http://maru.marusankakusikakuonline.com/
+http://maru-dash.marusankakusikakuonline.com/
 
 ## Endpoints
 
