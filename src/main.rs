@@ -5,10 +5,9 @@ use axum::{
     Json,
     Router,
 };
-use axum::extract::{DefaultBodyLimit, Multipart, Path};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query};
 use reqwest::header::AUTHORIZATION;
 use tracing_subscriber::EnvFilter;
-use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -61,6 +60,12 @@ struct LocaleDict {
     upload_failed: String,
     upload_challenge_rejected: String,
     upload_signin_rejected: String,
+    login_title: String,
+    login_desc: String,
+    login_button: String,
+    logout_button: String,
+    logged_in_as: String,
+    upload_session_expired: String,
 }
 
 #[derive(Template)]
@@ -149,6 +154,14 @@ struct AdminTemplate {
 #[template(path = "upload.html")]
 struct UploadTemplate {
     i18n: LocaleDict,
+    account: String,
+    csrf_token: String,
+}
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginTemplate {
+    i18n: LocaleDict,
 }
 
 #[derive(Deserialize)]
@@ -230,10 +243,9 @@ async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .init();
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods([axum::http::Method::GET, axum::http::Method::POST, axum::http::Method::DELETE]);
-
+    // No CORS layer: every page and API here is same-origin, and the
+    // sign-in/upload routes rely on the session cookie, so cross-origin
+    // access is not offered at all.
     let port: u16 = env::var("PORT")
         .unwrap_or_else(|_| "4000".to_string())
         .parse()
@@ -252,6 +264,23 @@ async fn main() {
         .route("/admin/worlds/{net_id}", axum::routing::delete(handle_delete_world))
         .route("/admin/announce", axum::routing::post(handle_announce_all))
         .route("/admin/announce/{uuid}", axum::routing::post(handle_announce_user))
+        .route("/login", get(handle_login_page))
+        .route("/login/challenge", axum::routing::post(handle_login_challenge))
+        .route("/login/verify", axum::routing::post(handle_login_verify))
+        .route("/logout", axum::routing::post(handle_logout))
+        .route("/approvals", get(handle_approvals_page))
+        .route("/approvals/approve", axum::routing::post(handle_approval_decide))
+        .route("/approvals/reject", axum::routing::post(handle_approval_reject))
+        .route("/approvals/revoke", axum::routing::post(handle_approval_revoke))
+        .route("/link/approve", axum::routing::post(handle_link_approve))
+        .route("/link/unlink", axum::routing::post(handle_link_unlink))
+        .route("/login/authentik", get(handle_authentik_start))
+        .route("/login/authentik/callback", get(handle_authentik_callback))
+        .route("/.well-known/jwks.json", get(handle_well_known_jwks))
+        .route(
+            "/.well-known/basis-equivalence.json",
+            get(handle_well_known_metadata),
+        )
         .route("/upload", get(handle_upload_page))
         .route("/upload/challenge", axum::routing::post(handle_upload_challenge))
         .route("/upload/verify", axum::routing::post(handle_upload_verify))
@@ -260,7 +289,6 @@ async fn main() {
             axum::routing::post(handle_upload)
                 .layer(DefaultBodyLimit::max(upload_max_file_bytes() + 256 * 1024)),
         )
-        .layer(cors)
         .layer(TraceLayer::new_for_http());
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -493,6 +521,19 @@ async fn handle_announce_user(Path(uuid): Path<String>, Json(payload): Json<Anno
 //   ZIPLINE_URL        Zipline base URL, e.g. https://files.example.com
 //   ZIPLINE_TOKEN      Zipline API token (never logged)
 //   UPLOAD_MAX_FILE_MB maximum accepted .bee size in MiB (default 100)
+//   SESSION_COOKIE_SECURE  set the Secure attribute on the session cookie
+//                      (default true; set false only for plain-http local
+//                      testing)
+//
+// Sign-in and uploading are separate pages: /login verifies the proof once
+// and the bridge issues a reusable session token (default 12 hours, see
+// ACCOUNTSERV_WEB_SESSION_TTL_* on the bridge), which this dashboard keeps
+// in an HttpOnly cookie — script never sees it. /upload requires that
+// cookie plus a per-session CSRF token and a same-origin Origin header;
+// each upload mints a fresh single-use ticket against the session inside
+// the bridge, so the bridge secret alone still cannot create a ticket for
+// any account. The legacy single-form flow (/upload/challenge,
+// /upload/verify, ticket in the upload form) is kept working unchanged.
 // ---------------------------------------------------------------------------
 
 const BRIDGE_SECRET_HEADER: &str = "X-Bridge-Secret";
@@ -549,9 +590,286 @@ async fn passthrough_bridge_response(response: reqwest::Response) -> axum::respo
     (status, Json(value)).into_response()
 }
 
-async fn handle_upload_page(headers: HeaderMap) -> Html<String> {
+
+const SESSION_COOKIE_NAME: &str = "basis_session";
+
+/// CSRF tokens bound to live sessions, keyed by the session token. The
+/// bridge remains the authority on session validity; this map only ties a
+/// page-rendered token to the cookie that must present it back.
+static SESSION_CSRF: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn random_hex_token() -> String {
+    use std::io::Read;
+    let mut bytes = [0u8; 32];
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        let _ = file.read_exact(&mut bytes);
+    }
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn csrf_token_for_session(session_token: &str) -> String {
+    if let Ok(mut map) = SESSION_CSRF.lock() {
+        let now = std::time::Instant::now();
+        map.retain(|_, (_, issued)| now.duration_since(*issued).as_secs() < 24 * 60 * 60);
+        if let Some((token, _)) = map.get(session_token) {
+            return token.clone();
+        }
+        let token = random_hex_token();
+        map.insert(session_token.to_string(), (token.clone(), now));
+        return token;
+    }
+    String::new()
+}
+
+fn csrf_matches(session_token: &str, supplied: &str) -> bool {
+    if supplied.is_empty() {
+        return false;
+    }
+    if let Ok(map) = SESSION_CSRF.lock() {
+        if let Some((token, _)) = map.get(session_token) {
+            // Lengths are fixed (hex), so a plain compare leaks nothing
+            // useful; still fold the whole string to avoid early exit.
+            let mut diff = token.len() ^ supplied.len();
+            for (a, b) in token.bytes().zip(supplied.bytes()) {
+                diff |= (a ^ b) as usize;
+            }
+            return diff == 0;
+        }
+    }
+    false
+}
+
+fn session_cookie_value(headers: &HeaderMap) -> Option<String> {
+    let cookie = headers.get("cookie")?.to_str().ok()?;
+    for part in cookie.split(';') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix(&format!("{}=", SESSION_COOKIE_NAME)) {
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn session_cookie_header(session_token: &str, max_age_seconds: i64) -> String {
+    let secure = if env::var("SESSION_COOKIE_SECURE")
+        .map(|v| v.eq_ignore_ascii_case("false") || v == "0")
+        .unwrap_or(false)
+    {
+        ""
+    } else {
+        "; Secure"
+    };
+    format!(
+        "{}={}; HttpOnly{}; SameSite=Lax; Path=/; Max-Age={}",
+        SESSION_COOKIE_NAME, session_token, secure, max_age_seconds
+    )
+}
+
+/// Same-origin check for state-changing requests: when the browser sends an
+/// Origin header its host must match the Host header. Requests without an
+/// Origin (non-browser clients) still need the CSRF token / proof, so this
+/// is one layer, not the only one.
+fn origin_ok(headers: &HeaderMap) -> bool {
+    let origin = match headers.get("origin").and_then(|v| v.to_str().ok()) {
+        Some(o) => o,
+        None => return true,
+    };
+    let host = match headers.get("host").and_then(|v| v.to_str().ok()) {
+        Some(h) => h,
+        None => return false,
+    };
+    let origin_host = origin
+        .split("://")
+        .nth(1)
+        .unwrap_or(origin)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    origin_host.eq_ignore_ascii_case(host)
+}
+
+async fn bridge_post(path: &str, body: serde_json::Value) -> Result<(StatusCode, serde_json::Value), String> {
+    let client = reqwest::Client::new();
+    let response = client
+        .post(format!("{}{}", bridge_base_url(), path))
+        .header(BRIDGE_SECRET_HEADER, bridge_secret())
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = StatusCode::from_u16(response.status().as_u16())
+        .unwrap_or(StatusCode::BAD_GATEWAY);
+    let text = response.text().await.unwrap_or_default();
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .unwrap_or_else(|_| serde_json::json!({ "error": text }));
+    Ok((status, value))
+}
+
+async fn handle_login_page(headers: HeaderMap) -> impl IntoResponse {
+    // Already signed in? Go straight to the upload page.
+    if let Some(session_token) = session_cookie_value(&headers) {
+        if let Ok((status, _)) = bridge_post(
+            "/internal/session/whoami",
+            serde_json::json!({ "sessionToken": session_token }),
+        )
+        .await
+        {
+            if status.is_success() {
+                return axum::response::Redirect::to("/upload").into_response();
+            }
+        }
+    }
     let i18n = get_locale(&headers);
-    Html(UploadTemplate { i18n }.render().unwrap())
+    Html(LoginTemplate { i18n }.render().unwrap()).into_response()
+}
+
+async fn handle_login_challenge(
+    headers: HeaderMap,
+    Json(payload): Json<UploadChallengePayload>,
+) -> impl IntoResponse {
+    if !origin_ok(&headers) {
+        return json_error(StatusCode::FORBIDDEN, "Cross-origin request refused.");
+    }
+    match bridge_post(
+        "/internal/challenge",
+        serde_json::json!({ "account": payload.account }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(e) => {
+            error!("Failed to reach the internal bridge for a challenge: {}", e);
+            json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable.")
+        }
+    }
+}
+
+async fn handle_login_verify(
+    headers: HeaderMap,
+    Json(payload): Json<UploadVerifyPayload>,
+) -> impl IntoResponse {
+    if !origin_ok(&headers) {
+        return json_error(StatusCode::FORBIDDEN, "Cross-origin request refused.");
+    }
+    // The bridge verifies the proof and, only then, issues the session. The
+    // session token goes into an HttpOnly cookie and is never returned to
+    // script; a fresh one is minted on every sign-in (no fixation).
+    match bridge_post(
+        "/internal/verify",
+        serde_json::json!({
+            "account": payload.account,
+            "nonce": payload.nonce,
+            "proof": payload.proof,
+            "session": true,
+        }),
+    )
+    .await
+    {
+        Ok((status, value)) if status.is_success() => {
+            let session_token = value
+                .get("sessionToken")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let max_age = value
+                .get("sessionExpiresInSeconds")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(12 * 60 * 60);
+            let account = value
+                .get("account")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if session_token.is_empty() {
+                return json_error(StatusCode::BAD_GATEWAY, "Internal bridge did not issue a session.");
+            }
+            // Bind a fresh CSRF token to this session.
+            if let Ok(mut map) = SESSION_CSRF.lock() {
+                map.insert(
+                    session_token.clone(),
+                    (random_hex_token(), std::time::Instant::now()),
+                );
+            }
+            let mut response = Json(serde_json::json!({ "ok": true, "account": account }))
+                .into_response();
+            if let Ok(cookie) = session_cookie_header(&session_token, max_age).parse() {
+                response.headers_mut().insert(axum::http::header::SET_COOKIE, cookie);
+            }
+            response
+        }
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(e) => {
+            error!("Failed to reach the internal bridge for a verification: {}", e);
+            json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable.")
+        }
+    }
+}
+
+async fn handle_logout(headers: HeaderMap) -> impl IntoResponse {
+    if !origin_ok(&headers) {
+        return json_error(StatusCode::FORBIDDEN, "Cross-origin request refused.");
+    }
+    if let Some(session_token) = session_cookie_value(&headers) {
+        let supplied_csrf = headers
+            .get("x-csrf-token")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if !csrf_matches(&session_token, supplied_csrf) {
+            return json_error(StatusCode::FORBIDDEN, "Invalid CSRF token.");
+        }
+        let _ = bridge_post(
+            "/internal/session/logout",
+            serde_json::json!({ "sessionToken": session_token }),
+        )
+        .await;
+        if let Ok(mut map) = SESSION_CSRF.lock() {
+            map.remove(&session_token);
+        }
+    }
+    let mut response = Json(serde_json::json!({ "ok": true })).into_response();
+    if let Ok(cookie) = session_cookie_header("", 0).parse() {
+        response.headers_mut().insert(axum::http::header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+async fn handle_upload_page(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return axum::response::Redirect::to("/login").into_response(),
+    };
+    match bridge_post(
+        "/internal/session/whoami",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    {
+        Ok((status, value)) if status.is_success() => {
+            let account = value
+                .get("account")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let csrf_token = csrf_token_for_session(&session_token);
+            let i18n = get_locale(&headers);
+            Html(
+                UploadTemplate {
+                    i18n,
+                    account,
+                    csrf_token,
+                }
+                .render()
+                .unwrap(),
+            )
+            .into_response()
+        }
+        // Expired or revoked session (or bridge down): back to sign-in.
+        _ => axum::response::Redirect::to("/login").into_response(),
+    }
 }
 
 async fn handle_upload_challenge(
@@ -641,11 +959,12 @@ async fn handle_upload_verify(Json(payload): Json<UploadVerifyPayload>) -> impl 
     }
 }
 
-async fn handle_upload(mut multipart: Multipart) -> impl IntoResponse {
+async fn handle_upload(headers: HeaderMap, mut multipart: Multipart) -> impl IntoResponse {
     let mut account = String::new();
     let mut ticket = String::new();
     let mut mode_raw = String::new();
     let mut bundle_password = String::new();
+    let mut csrf = String::new();
     let mut file_name: Option<String> = None;
     let mut file_bytes: Option<Vec<u8>> = None;
 
@@ -667,6 +986,7 @@ async fn handle_upload(mut multipart: Multipart) -> impl IntoResponse {
                             }
                         }
                     }
+                    "csrf" => csrf = field.text().await.unwrap_or_default(),
                     "account" => account = field.text().await.unwrap_or_default(),
                     "ticket" => ticket = field.text().await.unwrap_or_default(),
                     "mode" => mode_raw = field.text().await.unwrap_or_default(),
@@ -692,7 +1012,14 @@ async fn handle_upload(mut multipart: Multipart) -> impl IntoResponse {
     // ticket is only spent once the request is otherwise acceptable.
     // Authentication itself already happened at /upload/verify time, inside
     // the server process, before this file was ever sent.
-    if account.trim().is_empty() || ticket.is_empty() {
+    // Two ways in: a signed-in session cookie (the split sign-in/upload
+    // pages) or the legacy form ticket. With a session, the account and a
+    // fresh single-use ticket come from the bridge; the form's account /
+    // ticket fields are ignored, so a session can never upload as someone
+    // else. Session requests also need a same-origin Origin and the
+    // per-session CSRF token.
+    let session_token = session_cookie_value(&headers);
+    if session_token.is_none() && (account.trim().is_empty() || ticket.is_empty()) {
         return json_error(StatusCode::UNAUTHORIZED, "Invalid account or password.");
     }
     let mode: u8 = match mode_raw.trim().parse() {
@@ -723,10 +1050,71 @@ async fn handle_upload(mut multipart: Multipart) -> impl IntoResponse {
             "File exceeds the configured size limit.",
         );
     }
-    // The ticket must be one this dashboard handed out after a successful
-    // verification; a forged or replayed ticket stops here, before the
-    // relay, so nothing reaches storage on a failed authentication.
-    if !consume_issued_ticket(&ticket) {
+    if let Some(session_token) = session_token {
+        if !origin_ok(&headers) {
+            return json_error(StatusCode::FORBIDDEN, "Cross-origin request refused.");
+        }
+        // Session validity first, so an expired/revoked session is a 401
+        // (the page sends the user back to sign-in), then the CSRF token.
+        match bridge_post(
+            "/internal/session/whoami",
+            serde_json::json!({ "sessionToken": session_token }),
+        )
+        .await
+        {
+            Ok((status, _)) if status.is_success() => {}
+            Ok((status, _)) if status == StatusCode::UNAUTHORIZED => {
+                return json_error(StatusCode::UNAUTHORIZED, "Invalid or expired session.");
+            }
+            Ok((status, value)) => return (status, Json(value)).into_response(),
+            Err(e) => {
+                error!("Failed to reach the internal bridge for a session check: {}", e);
+                return json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable.");
+            }
+        }
+        if !csrf_matches(&session_token, &csrf) {
+            return json_error(StatusCode::FORBIDDEN, "Invalid CSRF token.");
+        }
+        // Mint this upload's single-use ticket against the live session.
+        // An expired or revoked session is a 401 here, before any relay.
+        match bridge_post(
+            "/internal/session/ticket",
+            serde_json::json!({ "sessionToken": session_token }),
+        )
+        .await
+        {
+            Ok((status, value)) if status.is_success() => {
+                ticket = value
+                    .get("ticket")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                account = value
+                    .get("account")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if ticket.is_empty() || account.is_empty() {
+                    return json_error(StatusCode::BAD_GATEWAY, "Internal bridge did not issue a ticket.");
+                }
+                remember_issued_ticket(&ticket);
+                if !consume_issued_ticket(&ticket) {
+                    return json_error(StatusCode::UNAUTHORIZED, "Invalid account or password.");
+                }
+            }
+            Ok((status, _)) if status == StatusCode::UNAUTHORIZED => {
+                return json_error(StatusCode::UNAUTHORIZED, "Invalid or expired session.");
+            }
+            Ok((status, value)) => return (status, Json(value)).into_response(),
+            Err(e) => {
+                error!("Failed to reach the internal bridge for a session ticket: {}", e);
+                return json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable.");
+            }
+        }
+    } else if !consume_issued_ticket(&ticket) {
+        // Legacy path: the ticket must be one this dashboard handed out
+        // after a successful verification; a forged or replayed ticket
+        // stops here, before the relay.
         return json_error(StatusCode::UNAUTHORIZED, "Invalid account or password.");
     }
 
@@ -816,4 +1204,549 @@ fn extract_zipline_url(response_body: &str) -> Option<String> {
         return Some(url.to_string());
     }
     first.get("url")?.as_str().map(|s| s.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Equivalence-credential approvals + Authentik entry (stage-1 prototype).
+//
+// Approval on this dashboard replaces existing-device approval (decision
+// 2026-12-29): a signed-in session approves or rejects equivalence
+// requests and Authentik link requests, entering the short-lived code the
+// requester was shown. The bridge inside the server process remains the
+// authority: it checks the session, the code and the account match, tiers
+// scope/roles by the session's amr, and issues the credential. This
+// dashboard never sees a credential and cannot mint one.
+//
+// Authentik login is an entry point only: authorization code flow + PKCE
+// here, ID-token verification and the subject ledger in AccountServ. The
+// password login above keeps working alongside it.
+//
+// Configuration (environment variables):
+//   AUTHENTIK_AUTHORIZE_URL  e.g. https://oauth.example.com/application/o/authorize/
+//   AUTHENTIK_TOKEN_URL      e.g. https://oauth.example.com/application/o/token/
+//   AUTHENTIK_CLIENT_ID / AUTHENTIK_CLIENT_SECRET
+//   DASHBOARD_PUBLIC_URL     public base URL of this dashboard, used to
+//                            build the exact redirect URI
+// ---------------------------------------------------------------------------
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+async fn require_session(
+    headers: &HeaderMap,
+) -> Option<(String, String, String)> {
+    // Returns (session token, account, amr) for a live bridge session.
+    let session_token = session_cookie_value(headers)?;
+    let (status, value) = bridge_post(
+        "/internal/session/whoami",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    .ok()?;
+    if !status.is_success() {
+        return None;
+    }
+    let account = value.get("account")?.as_str()?.to_string();
+    let amr = value
+        .get("amr")
+        .and_then(|v| v.as_str())
+        .unwrap_or("password")
+        .to_string();
+    Some((session_token, account, amr))
+}
+
+fn check_csrf_and_origin(
+    headers: &HeaderMap,
+    session_token: &str,
+    supplied: &str,
+) -> Result<(), axum::response::Response> {
+    if !origin_ok(headers) {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Cross-origin request refused.",
+        ));
+    }
+    if !csrf_matches(session_token, supplied) {
+        return Err(json_error(StatusCode::FORBIDDEN, "Invalid CSRF token."));
+    }
+    Ok(())
+}
+
+async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
+    let (session_token, account, amr) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return axum::response::Redirect::to("/login").into_response(),
+    };
+    let (_, list) = bridge_post(
+        "/internal/equiv/requests",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    .unwrap_or((StatusCode::BAD_GATEWAY, serde_json::json!({})));
+    let (_, link) = bridge_post(
+        "/internal/oidc/link/status",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    .unwrap_or((StatusCode::BAD_GATEWAY, serde_json::json!({})));
+    let linked = link
+        .get("linked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let csrf = csrf_token_for_session(&session_token);
+
+    let mut rows = String::new();
+    if let Some(requests) = list.get("requests").and_then(|v| v.as_array()) {
+        for r in requests {
+            let id = r.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
+            let did = r
+                .get("presentedDid")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let scope = r.get("scope").and_then(|v| v.as_str()).unwrap_or("");
+            rows.push_str(&format!(
+                "<li><code>{}</code> scope: {}<br>\
+                 <input id=\"code-{id}\" placeholder=\"コード\" autocomplete=\"off\"> \
+                 <button onclick=\"decide('/approvals/approve','{id}')\">承認</button> \
+                 <button onclick=\"decide('/approvals/reject','{id}')\">却下</button></li>",
+                html_escape(did),
+                html_escape(scope),
+                id = html_escape(id),
+            ));
+        }
+    }
+    if rows.is_empty() {
+        rows = "<li>保留中の承認要求はありません。</li>".to_string();
+    }
+    let link_section = if linked {
+        "<p>Authentik と対応付け済みです。</p>\
+         <button onclick=\"post('/link/unlink',{})\">対応付けを解除</button>"
+            .to_string()
+    } else {
+        "<p>Authentik とは未対応付けです。Authentik でログインすると短命コードが表示されるので、\
+         ここにリンクIDとコードを入れて承認してください。</p>\
+         <input id=\"link-id\" placeholder=\"リンクID\" autocomplete=\"off\"> \
+         <input id=\"link-code\" placeholder=\"コード\" autocomplete=\"off\"> \
+         <button onclick=\"linkApprove()\">対応付けを承認</button>"
+            .to_string()
+    };
+    Html(format!(
+        "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"UTF-8\">\
+         <title>同等証明の承認</title></head><body>\
+         <h1>同等証明の承認</h1>\
+         <p>{account} としてログイン中（認証方法: {amr}）</p>\
+         <h2>保留中の承認要求</h2><ul>{rows}</ul>\
+         <h2>Authentik 対応付け</h2>{link_section}\
+         <h2>証明の失効</h2>\
+         <input id=\"revoke-jti\" placeholder=\"証明ID (jti)\" autocomplete=\"off\"> \
+         <button onclick=\"revoke()\">失効</button>\
+         <h2>恒久化について</h2>\
+         <p>同等証明は12時間で切れます。よく使う端末は、クライアントの Settings タブから\
+         端末追加（恒久的な紐付け）へ進むのがおすすめです。</p>\
+         <p><a href=\"/upload\">アップロードへ</a></p>\
+         <div id=\"result\"></div>\
+         <script>const CSRF_TOKEN = '{csrf}';\
+         async function post(path, body) {{\
+           body.csrf = CSRF_TOKEN;\
+           const r = await fetch(path, {{method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify(body)}});\
+           document.getElementById('result').textContent = await r.text();\
+           if (r.ok) setTimeout(() => location.reload(), 800);\
+         }}\
+         function decide(path, id) {{ post(path, {{requestId: id, code: document.getElementById('code-' + id).value}}); }}\
+         function linkApprove() {{ post('/link/approve', {{linkId: document.getElementById('link-id').value, code: document.getElementById('link-code').value}}); }}\
+         function revoke() {{ post('/approvals/revoke', {{jti: document.getElementById('revoke-jti').value}}); }}\
+         </script></body></html>",
+        account = html_escape(&account),
+        amr = html_escape(&amr),
+        rows = rows,
+        link_section = link_section,
+        csrf = csrf,
+    ))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct ApprovalDecidePayload {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    code: String,
+    csrf: String,
+}
+
+async fn approval_decide(
+    headers: HeaderMap,
+    payload: ApprovalDecidePayload,
+    bridge_path: &str,
+) -> axum::response::Response {
+    let (session_token, _, _) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in first."),
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    match bridge_post(
+        bridge_path,
+        serde_json::json!({
+            "sessionToken": session_token,
+            "requestId": payload.request_id,
+            "code": payload.code,
+        }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(e) => {
+            error!("Bridge unreachable for approval: {}", e);
+            json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable.")
+        }
+    }
+}
+
+async fn handle_approval_decide(
+    headers: HeaderMap,
+    Json(payload): Json<ApprovalDecidePayload>,
+) -> impl IntoResponse {
+    approval_decide(headers, payload, "/internal/equiv/approve").await
+}
+
+async fn handle_approval_reject(
+    headers: HeaderMap,
+    Json(payload): Json<ApprovalDecidePayload>,
+) -> impl IntoResponse {
+    approval_decide(headers, payload, "/internal/equiv/reject").await
+}
+
+#[derive(Deserialize)]
+struct RevokePayload {
+    jti: String,
+    csrf: String,
+}
+
+async fn handle_approval_revoke(
+    headers: HeaderMap,
+    Json(payload): Json<RevokePayload>,
+) -> impl IntoResponse {
+    let (session_token, _, _) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in first."),
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    match bridge_post(
+        "/internal/equiv/revoke",
+        serde_json::json!({ "sessionToken": session_token, "jti": payload.jti }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+#[derive(Deserialize)]
+struct LinkApprovePayload {
+    #[serde(rename = "linkId")]
+    link_id: String,
+    code: String,
+    csrf: String,
+}
+
+async fn handle_link_approve(
+    headers: HeaderMap,
+    Json(payload): Json<LinkApprovePayload>,
+) -> impl IntoResponse {
+    let (session_token, _, _) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in first."),
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    match bridge_post(
+        "/internal/oidc/link/approve",
+        serde_json::json!({
+            "sessionToken": session_token,
+            "linkId": payload.link_id,
+            "code": payload.code,
+        }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+#[derive(Deserialize)]
+struct CsrfPayload {
+    csrf: String,
+}
+
+async fn handle_link_unlink(
+    headers: HeaderMap,
+    Json(payload): Json<CsrfPayload>,
+) -> impl IntoResponse {
+    let (session_token, _, _) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in first."),
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    match bridge_post(
+        "/internal/oidc/unlink",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+// ---- Authentik OIDC entry (authorization code + PKCE) ----
+
+static OIDC_PENDING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, String, std::time::Instant)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn base64_url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[(n >> 6) as usize & 63] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[n as usize & 63] as char);
+        }
+    }
+    out
+}
+
+fn authentik_redirect_uri() -> String {
+    format!(
+        "{}/login/authentik/callback",
+        env::var("DASHBOARD_PUBLIC_URL")
+            .unwrap_or_default()
+            .trim_end_matches('/')
+    )
+}
+
+async fn handle_authentik_start() -> impl IntoResponse {
+    let authorize_url = env::var("AUTHENTIK_AUTHORIZE_URL").unwrap_or_default();
+    let client_id = env::var("AUTHENTIK_CLIENT_ID").unwrap_or_default();
+    if authorize_url.is_empty() || client_id.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Authentik login is not configured.",
+        )
+        .into_response();
+    }
+    let state = random_hex_token();
+    let nonce = random_hex_token();
+    let verifier = random_hex_token();
+    let challenge = {
+        use sha2::{Digest, Sha256};
+        base64_url(&Sha256::digest(verifier.as_bytes()))
+    };
+    if let Ok(mut map) = OIDC_PENDING.lock() {
+        let now = std::time::Instant::now();
+        map.retain(|_, (_, _, issued)| now.duration_since(*issued).as_secs() < 600);
+        map.insert(state.clone(), (verifier, nonce.clone(), now));
+    }
+    let url = format!(
+        "{}?response_type=code&client_id={}&redirect_uri={}&scope=openid&state={}&nonce={}&code_challenge={}&code_challenge_method=S256",
+        authorize_url,
+        urlencoding(&client_id),
+        urlencoding(&authentik_redirect_uri()),
+        state,
+        nonce,
+        challenge,
+    );
+    axum::response::Redirect::to(&url).into_response()
+}
+
+fn urlencoding(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct AuthentikCallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+}
+
+async fn handle_authentik_callback(
+    Query(query): Query<AuthentikCallbackQuery>,
+) -> impl IntoResponse {
+    let (code, state) = match (query.code, query.state) {
+        (Some(c), Some(s)) => (c, s),
+        _ => return json_error(StatusCode::BAD_REQUEST, "Missing code or state.").into_response(),
+    };
+    let (verifier, nonce) = {
+        let mut map = match OIDC_PENDING.lock() {
+            Ok(m) => m,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "State error.").into_response(),
+        };
+        match map.remove(&state) {
+            Some((verifier, nonce, issued))
+                if issued.elapsed().as_secs() < 600 =>
+            {
+                (verifier, nonce)
+            }
+            _ => return json_error(StatusCode::BAD_REQUEST, "Unknown or expired state.").into_response(),
+        }
+    };
+    // Exchange the code. The ID token itself is verified inside
+    // AccountServ against the IdP JWKS; this dashboard only forwards it.
+    let token_url = env::var("AUTHENTIK_TOKEN_URL").unwrap_or_default();
+    let client = reqwest::Client::new();
+    let form_body = [
+        ("grant_type", "authorization_code".to_string()),
+        ("code", code.clone()),
+        ("redirect_uri", authentik_redirect_uri()),
+        (
+            "client_id",
+            env::var("AUTHENTIK_CLIENT_ID").unwrap_or_default(),
+        ),
+        (
+            "client_secret",
+            env::var("AUTHENTIK_CLIENT_SECRET").unwrap_or_default(),
+        ),
+        ("code_verifier", verifier.clone()),
+    ]
+    .iter()
+    .map(|(k, v)| format!("{}={}", k, urlencoding(v)))
+    .collect::<Vec<_>>()
+    .join("&");
+    let token_response = client
+        .post(&token_url)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(form_body)
+        .send()
+        .await;
+    let id_token = match token_response {
+        Ok(resp) if resp.status().is_success() => {
+            let value: serde_json::Value = resp.json().await.unwrap_or_default();
+            value
+                .get("id_token")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        }
+        _ => {
+            return json_error(StatusCode::BAD_GATEWAY, "Token exchange failed.")
+                .into_response()
+        }
+    };
+    if id_token.is_empty() {
+        return json_error(StatusCode::BAD_GATEWAY, "No ID token returned.").into_response();
+    }
+    match bridge_post(
+        "/internal/oidc/verify",
+        serde_json::json!({ "idToken": id_token, "nonce": nonce }),
+    )
+    .await
+    {
+        Ok((status, value)) if status.is_success() => {
+            if value.get("status").and_then(|v| v.as_str()) == Some("linked") {
+                let session_token = value
+                    .get("sessionToken")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let max_age = value
+                    .get("sessionExpiresInSeconds")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(12 * 60 * 60);
+                if let Ok(mut map) = SESSION_CSRF.lock() {
+                    map.insert(
+                        session_token.clone(),
+                        (random_hex_token(), std::time::Instant::now()),
+                    );
+                }
+                let mut response =
+                    axum::response::Redirect::to("/approvals").into_response();
+                if let Ok(cookie) = session_cookie_header(&session_token, max_age).parse() {
+                    response
+                        .headers_mut()
+                        .insert(axum::http::header::SET_COOKIE, cookie);
+                }
+                response
+            } else {
+                // First time: show the linking code. Approval happens on
+                // the approvals page from an existing (password) session.
+                let link_id = value.get("linkId").and_then(|v| v.as_str()).unwrap_or("");
+                let code = value.get("code").and_then(|v| v.as_str()).unwrap_or("");
+                Html(format!(
+                    "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"UTF-8\">\
+                     <title>対応付け</title></head><body><h1>Authentik 対応付け</h1>\
+                     <p>まだアカウントと対応付けられていません。パスワードでログインした\
+                     <a href=\"/approvals\">承認ページ</a>で、次のリンクIDとコードを入れて\
+                     承認してください（10分間有効）。</p>\
+                     <p>リンクID: <code>{}</code></p><p>コード: <code>{}</code></p>\
+                     </body></html>",
+                    html_escape(link_id),
+                    html_escape(code),
+                ))
+                .into_response()
+            }
+        }
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable.")
+            .into_response(),
+    }
+}
+
+// ---- public federation metadata (proxied from the bridge) ----
+
+async fn well_known_proxy(path: &str) -> axum::response::Response {
+    let client = reqwest::Client::new();
+    match client
+        .get(format!("{}{}", bridge_base_url(), path))
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16())
+                .unwrap_or(StatusCode::BAD_GATEWAY);
+            let text = resp.text().await.unwrap_or_default();
+            let value: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_default();
+            (status, Json(value)).into_response()
+        }
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn handle_well_known_jwks() -> impl IntoResponse {
+    well_known_proxy("/.well-known/jwks.json").await
+}
+
+async fn handle_well_known_metadata() -> impl IntoResponse {
+    well_known_proxy("/.well-known/basis-equivalence.json").await
 }

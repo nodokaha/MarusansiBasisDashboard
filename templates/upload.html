@@ -29,19 +29,11 @@
 <div class="container">
     <header class="topbar">
         <h1>📚 {{ i18n.upload_title }}</h1>
-        <div class="flex"><a href="/">Monitor</a></div>
+        <div class="flex"><span class="muted">{{ i18n.logged_in_as }} {{ account }}</span><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/">Monitor</a></div>
     </header>
     <section class="section">
         <p class="muted">{{ i18n.upload_desc }}</p>
         <form id="f">
-            <div class="form-group">
-                <label for="account">{{ i18n.upload_account_label }}</label>
-                <input id="account" required autocomplete="username">
-            </div>
-            <div class="form-group">
-                <label for="password">{{ i18n.upload_password_label }}</label>
-                <input id="password" type="password" required autocomplete="current-password">
-            </div>
             <div class="form-group">
                 <label for="mode">{{ i18n.upload_kind_label }}</label>
                 <select id="mode">
@@ -64,28 +56,15 @@
     </section>
 </div>
 <script>
-// The proof is computed here in the browser with WebCrypto, using the exact
-// derivation of the Basis client (PBKDF2-HMAC-SHA256 x210000 -> "Client Key"
-// HMAC -> stored key -> HMAC over name + separator + nonce), so the password
-// itself never leaves this page.
-const enc = new TextEncoder();
-function b64(bytes){ let s=''; bytes.forEach(function(b){ s+=String.fromCharCode(b); }); return btoa(s); }
-function unb64(text){ const s=atob(text); const out=new Uint8Array(s.length); for(let i=0;i<s.length;i++) out[i]=s.charCodeAt(i); return out; }
-async function hmac(keyBytes, dataBytes){
- const key = await crypto.subtle.importKey('raw', keyBytes, {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
- return new Uint8Array(await crypto.subtle.sign('HMAC', key, dataBytes));
-}
-async function computeProof(password, saltB64, nonceB64, normalizedAccount){
- const salt = unb64(saltB64);
- const material = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
- const salted = new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2', salt: salt, iterations: 210000, hash:'SHA-256'}, material, 256));
- const clientKey = await hmac(salted, enc.encode('Client Key'));
- const storedKey = new Uint8Array(await crypto.subtle.digest('SHA-256', clientKey));
- const signature = await hmac(storedKey, enc.encode(normalizedAccount + '\\n' + nonceB64));
- const proof = new Uint8Array(32);
- for(let i=0;i<32;i++) proof[i] = clientKey[i] ^ signature[i];
- return b64(proof);
-}
+// Signed in via the HttpOnly session cookie. Each upload asks the dashboard
+// to mint a fresh single-use ticket against the session server-side; no
+// password or ticket ever passes through this page. The CSRF token below is
+// bound to the session by the dashboard.
+const CSRF_TOKEN = '{{ csrf_token }}';
+document.getElementById('logout').addEventListener('click', async function(){
+ await fetch('/logout', {method:'POST', headers:{'X-CSRF-Token': CSRF_TOKEN}});
+ window.location.href = '/login';
+});
 document.getElementById('f').addEventListener('submit', async function(ev){
  ev.preventDefault();
  const result = document.getElementById('result');
@@ -95,26 +74,13 @@ document.getElementById('f').addEventListener('submit', async function(ev){
  result.textContent = '{{ i18n.upload_working }}';
  submit.disabled = true;
  try {
-  const accountRaw = document.getElementById('account').value.trim();
-  const normalized = accountRaw.toLowerCase();
-  const password = document.getElementById('password').value;
-  const chResp = await fetch('/upload/challenge', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw})});
-  if(!chResp.ok) throw new Error('{{ i18n.upload_challenge_rejected }} (' + chResp.status + ')');
-  const ch = await chResp.json();
-  const proof = await computeProof(password, ch.salt, ch.nonce, normalized);
-  // Authentication is settled before the file moves: the dashboard asks the
-  // server to verify the proof and only then receives a single-use upload
-  // ticket. If verification fails, no file is ever sent.
-  const vResp = await fetch('/upload/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw, nonce: ch.nonce, proof: proof})});
-  if(!vResp.ok) throw new Error('{{ i18n.upload_signin_rejected }} (' + vResp.status + ')');
-  const v = await vResp.json();
   const form = new FormData();
-  form.append('account', accountRaw);
-  form.append('ticket', v.ticket);
+  form.append('csrf', CSRF_TOKEN);
   form.append('mode', document.getElementById('mode').value);
   form.append('bundlePassword', document.getElementById('bundlePassword').value);
   form.append('file', document.getElementById('file').files[0]);
   const up = await fetch('/upload', {method:'POST', body: form});
+  if(up.status === 401){ result.className = 'notice error'; result.textContent = '{{ i18n.upload_session_expired }}'; return; }
   const text = await up.text();
   if(!up.ok) result.className = 'notice error';
   result.textContent = (up.ok ? '{{ i18n.upload_done }}: ' : '{{ i18n.upload_failed }} (' + up.status + '): ') + text;
