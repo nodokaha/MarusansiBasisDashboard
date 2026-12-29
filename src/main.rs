@@ -177,8 +177,53 @@ struct WorldsInnerTemplate {
     i18n: LocaleDict,
 }
 
+/// Self healthcheck for container health probes (the runtime image is
+/// distroless: no shell, curl or wget). `app-server --healthcheck` sends
+/// a plain HTTP GET to 127.0.0.1:$PORT/ and exits 0 on a 2xx response,
+/// 1 on anything else (connection failure, timeout, non-2xx).
+fn run_healthcheck() -> i32 {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    let port: u16 = env::var("PORT")
+        .unwrap_or_else(|_| "4000".to_string())
+        .parse()
+        .unwrap_or(4000);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+        Ok(s) => s,
+        Err(_) => return 1,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    if stream
+        .write_all(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return 1;
+    }
+    let mut buf = [0u8; 128];
+    let n = match stream.read(&mut buf) {
+        Ok(n) if n > 0 => n,
+        _ => return 1,
+    };
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let status: Option<u16> = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok());
+    match status {
+        Some(code) if (200..300).contains(&code) => 0,
+        _ => 1,
+    }
+}
+
 #[tokio::main]
 async fn main() {
+    if env::args().any(|arg| arg == "--healthcheck") {
+        std::process::exit(run_healthcheck());
+    }
+
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("MarusansiBasisDashboard=info,tower_http=info"));
 
