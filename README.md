@@ -7,10 +7,10 @@ credential approvals, and Authentik (OIDC) sign-in.
 ## Features
 
 - Live server health monitor with player count, capacity, version, traffic counters, and timestamps.
-- Admin panel for connected-player lookup, direct announcements, world loading/unloading, synchronized world switching, and broadcast announcements. **See the security note below: `/admin` currently has no visitor authentication.**
+- Admin panel for connected-player lookup, direct announcements, world loading/unloading, synchronized world switching, and broadcast announcements. **See the security note below: `/admin` has no visitor authentication.**
 - AccountServ sign-in (`/login`) separated from upload (`/upload`): sign in once with an AccountServ account, then upload `.bee` bundles (avatar / world / prop) into the server's default library. The password never leaves the browser; it computes the AccountServ proof with WebCrypto. The session lasts 12 hours (bridge-side, HttpOnly cookie).
 - Equivalence credential approvals (`/approvals`): review, approve, or reject pending requests, manage Authentik account linking, and revoke issued credentials.
-- Authentik sign-in (`/login/authentik`, OIDC authorization code + PKCE) alongside password sign-in. Disabled (503) until the `AUTHENTIK_*` variables are set; a live Authentik connection is not yet verified in production.
+- Authentik sign-in (`/login/authentik`, OIDC authorization code + PKCE) alongside password sign-in. Disabled (503) until the `AUTHENTIK_*` variables are set. Verify the Authentik connection in your own deployment before relying on it.
 - Public relay of the bridge's `/.well-known/jwks.json` and `/.well-known/basis-equivalence.json`.
 - Japanese and English interface. The first visit follows the browser language; choose a language from the selector to save the preference in that browser.
 - Player search, responsive tables, optional five-second auto-refresh, URL/delay validation, and visible request-error feedback.
@@ -34,7 +34,7 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 - `/` — health dashboard
 - `/api/health` — HTML health card
 - `/api/health/json` — JSON health data
-- `/admin` — administrative panel (**no visitor authentication yet**, see Security)
+- `/admin` — administrative panel (**no visitor authentication**, see Security)
 - `/login` — AccountServ sign-in (account name + password)
 - `/logout` — end the web session
 - `/upload` — default-library upload (sign-in required)
@@ -82,12 +82,11 @@ docker compose logs -f marusansi-basis-dashboard
 
 ## Security
 
-**`/admin` currently has no visitor authentication.** Anyone who can reach
+**`/admin` has no visitor authentication.** Anyone who can reach
 the dashboard can open the admin panel and issue commands to the Basis
 Server (announcements, world load/switch/clear). Do not expose the
 dashboard to the public internet without an authentication layer and HTTPS
-(for example, an authenticated reverse proxy or private VPN) until admin
-authentication lands. `API_BEARER_TOKEN` only authenticates
+(for example, an authenticated reverse proxy or private VPN). `API_BEARER_TOKEN` only authenticates
 dashboard-to-Basis API requests; it does **not** authenticate visitors, and
 its built-in default (`default_token`) must always be overridden.
 
@@ -104,8 +103,8 @@ cargo test
 cargo run
 ```
 
-End-to-end coverage for the AccountServ pages lives with the internal
-prototype harness (login/upload separation: 18 cases; equivalence
-credentials and Authentik stub: 35 cases). A live Authentik connection,
-real-browser operation, and in-server identified/role reflection are not
-yet verified.
+End-to-end coverage for the AccountServ pages (login/upload separation:
+18 cases; equivalence credentials and Authentik stub: 35 cases) runs
+against a stub Authentik. Verify a live Authentik connection,
+real-browser operation, and in-server identified/role reflection in your
+own deployment.
