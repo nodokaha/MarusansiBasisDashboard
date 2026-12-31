@@ -13,6 +13,11 @@
         h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
         .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; }
         .flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+        .topbar .flex { flex-wrap:wrap; min-width:0; }
+        .topbar a, .topbar button { white-space:nowrap; flex:none; }
+        .topbar h1 { min-width:0; }
+        .topbar .flex { flex:1 1 auto; justify-content:flex-end; }
+        .flex > * { min-width:0; }
         button { font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
         button.secondary { background:#e2e8f0; color:var(--text); }
         button.danger { background:#dc2626; color:white; }
@@ -45,14 +50,14 @@
         li { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:10px 0; border-bottom:1px solid var(--line); }
         li:last-child { border-bottom:0; }
         h2 { font-size:1.05rem; margin:18px 0 0; }
-        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
+        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{flex-direction:column;align-items:flex-start}.topbar .flex{justify-content:flex-start;width:100%} }
     </style>
 </head>
 <body>
 <div class="container">
     <header class="topbar">
         <h1>👤 {{ i18n.mypage_title }}</h1>
-        <div class="flex"><span class="muted" id="my-account" data-account="{{ account }}">{{ i18n.logged_in_as }} {{ account }}</span><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
+        <div class="flex"><span class="muted" id="my-account" data-account="{{ account }}">{{ i18n.logged_in_as }} {{ account }}</span><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/">Monitor</a></div>
     </header>
     <section class="section">
         <p class="muted">{{ i18n.mypage_desc }}</p>
@@ -135,8 +140,23 @@
                 <label class="muted" for="profile-avatar-name">{{ i18n.profile_avatar_label }}</label>
                 <input id="profile-avatar-name" maxlength="128" autocomplete="off">
             </div>
+            <div class="field">
+                <label class="muted" for="profile-visibility">{{ i18n.profile_visibility_label }}</label>
+                <select id="profile-visibility">
+                    <option value="public">{{ i18n.profile_visibility_public }}</option>
+                    <option value="friends">{{ i18n.profile_visibility_friends }}</option>
+                    <option value="private">{{ i18n.profile_visibility_private }}</option>
+                </select>
+            </div>
             <button type="submit">{{ i18n.profile_save_button }}</button>
         </form>
+        <div style="margin-top:14px">
+            <label class="muted" for="profile-share-url">{{ i18n.profile_share_label }}</label>
+            <div class="flex" style="margin-top:6px">
+                <input id="profile-share-url" readonly>
+                <button type="button" class="secondary" id="profile-share-copy">{{ i18n.profile_share_copy_button }}</button>
+            </div>
+        </div>
         <div class="muted" id="profile-result"></div>
     </section>
     <section class="section">
@@ -460,6 +480,7 @@ function fillProfileForm(profile){
  document.getElementById('profile-display-name').value = profile.displayName || '';
  document.getElementById('profile-bio').value = profile.bio || '';
  document.getElementById('profile-avatar-name').value = profile.avatarName || '';
+ document.getElementById('profile-visibility').value = profile.visibility || 'friends';
 }
 async function loadProfile(){
  const result = document.getElementById('profile-result');
@@ -467,13 +488,25 @@ async function loadProfile(){
  if(r.ok){ fillProfileForm(await r.json()); }
  else result.textContent = '{{ i18n.profile_error }} (HTTP ' + r.status + ')';
 }
+document.getElementById('profile-share-url').value = window.location.origin + '/u/' + encodeURIComponent(document.getElementById('my-account').dataset.account);
+document.getElementById('profile-share-copy').addEventListener('click', async function(){
+ const result = document.getElementById('profile-result');
+ try {
+  await navigator.clipboard.writeText(document.getElementById('profile-share-url').value);
+  result.textContent = '{{ i18n.profile_share_copied }}';
+ } catch(e) {
+  document.getElementById('profile-share-url').select();
+  result.textContent = '{{ i18n.invite_copy_failed }}';
+ }
+});
 document.getElementById('profile-form').addEventListener('submit', async function(ev){
  ev.preventDefault();
  const result = document.getElementById('profile-result');
  const res = await postJson('/api/profile', {
   displayName: document.getElementById('profile-display-name').value,
   bio: document.getElementById('profile-bio').value,
-  avatarName: document.getElementById('profile-avatar-name').value
+  avatarName: document.getElementById('profile-avatar-name').value,
+  visibility: document.getElementById('profile-visibility').value
  });
  if(res.ok){
   if(res.data.profile) fillProfileForm(res.data.profile);

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ i18n.title }} - {{ i18n.profile_title }}</title>
+    <style>
+        :root { color-scheme: light; --bg:#f3f6fb; --panel:#fff; --text:#172033; --muted:#64748b; --line:#dbe3ef; --primary:#2563eb; }
+        * { box-sizing:border-box; }
+        body { font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin:0; padding:24px; background:var(--bg); color:var(--text); }
+        .container { max-width:640px; margin:auto; }
+        .topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+        h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
+        h2 { font-size:1.05rem; margin:0 0 8px; }
+        .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; }
+        .flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+        .topbar .flex { flex-wrap:wrap; min-width:0; }
+        .topbar a, .topbar button { white-space:nowrap; flex:none; }
+        .topbar h1 { min-width:0; }
+        .topbar .flex { flex:1 1 auto; justify-content:flex-end; }
+        .flex > * { min-width:0; }
+        button { font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+        button.secondary { background:#e2e8f0; color:var(--text); }
+        button:hover { filter:brightness(.92); }
+        button:focus-visible, a:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+        select, input { font:inherit; border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; flex:1; min-width:0; }
+        .muted { color:var(--muted); font-size:.88rem; }
+        .row { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
+        .row:last-child { border-bottom:0; }
+        .bio { white-space:pre-wrap; overflow-wrap:anywhere; }
+        .notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
+        .notice:empty { display:none; }
+        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{flex-direction:column;align-items:flex-start}.topbar .flex{justify-content:flex-start;width:100%} }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header class="topbar">
+        <h1>🪪 {{ i18n.profile_title }}</h1>
+        <div class="flex"><a href="/mypage">{{ i18n.mypage_title }}</a><a href="/">Monitor</a></div>
+    </header>
+    {% if valid %}
+    <section class="section">
+        {% if !display_name.is_empty() %}
+        <h2>{{ display_name }}</h2>
+        {% endif %}
+        <div class="row"><span class="muted">{{ i18n.mypage_account_label }}</span><strong>{{ account }}</strong></div>
+        {% if !avatar_name.is_empty() %}
+        <div class="row"><span class="muted">{{ i18n.profile_avatar_label }}</span><strong>{{ avatar_name }}</strong></div>
+        {% endif %}
+        {% if !bio.is_empty() %}
+        <p class="bio">{{ bio }}</p>
+        {% endif %}
+    </section>
+    <section class="section">
+        <div class="flex">
+            {% if is_self %}
+            <a href="/mypage">{{ i18n.mypage_title }}</a>
+            {% else if is_friend %}
+            <span class="muted">🤝 {{ i18n.profile_already_friend }}</span>
+            {% else if logged_in %}
+            <button type="button" id="friend-add-button">🤝 {{ i18n.friends_add_button }}</button>
+            {% else %}
+            <a href="/login?next=/u/{{ account }}"><button type="button">🤝 {{ i18n.profile_login_to_add }}</button></a>
+            {% endif %}
+        </div>
+        <div class="notice" id="friend-result"></div>
+    </section>
+    {% if logged_in && !is_self && !invite_worlds.is_empty() %}
+    <section class="section">
+        <h2>✉️ {{ i18n.invite_title }}</h2>
+        <p class="muted">{{ i18n.profile_invite_desc }}</p>
+        <label class="muted" for="invite-world">{{ i18n.invite_world_label }}</label>
+        <div class="flex" style="margin-top:6px">
+            <select id="invite-world">
+                {% for world in invite_worlds %}
+                <option value="{{ world.slug }}">{{ world.name }}</option>
+                {% endfor %}
+            </select>
+            <button type="button" id="invite-link-button">{{ i18n.invite_link_button }}</button>
+        </div>
+        <div id="invite-created" style="display:none; margin-top:14px">
+            <label class="muted" for="invite-created-url">{{ i18n.invite_created_label }}</label>
+            <div class="flex" style="margin-top:6px">
+                <input id="invite-created-url" readonly>
+                <button type="button" class="secondary" id="invite-copy-button">{{ i18n.invite_copy_button }}</button>
+            </div>
+        </div>
+        <div class="notice" id="invite-result"></div>
+    </section>
+    {% endif %}
+    {% else %}
+    <section class="section">
+        <h2>{{ i18n.profile_not_visible_title }}</h2>
+        <p class="muted">{{ i18n.profile_not_visible_desc }}</p>
+    </section>
+    {% endif %}
+</div>
+<script>
+const CSRF_TOKEN = "{{ csrf_token }}";
+const ACCOUNT = "{{ account }}";
+const IS_FRIEND = {% if is_friend %}true{% else %}false{% endif %};
+async function postJson(path, body){
+ body.csrf = CSRF_TOKEN;
+ const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+ let data = {};
+ try { data = await r.json(); } catch(e) {}
+ return {ok: r.ok, status: r.status, data: data};
+}
+const friendAddButton = document.getElementById('friend-add-button');
+if(friendAddButton){
+ friendAddButton.addEventListener('click', async function(){
+  const result = document.getElementById('friend-result');
+  const res = await postJson('/api/friends/add', {account: ACCOUNT});
+  if(res.ok){
+   friendAddButton.disabled = true;
+   result.textContent = '{{ i18n.profile_friend_added }}';
+  } else {
+   result.textContent = res.data.error || ('{{ i18n.profile_error }} (HTTP ' + res.status + ')');
+  }
+ });
+}
+const inviteButton = document.getElementById('invite-link-button');
+if(inviteButton){
+ inviteButton.addEventListener('click', async function(){
+  const result = document.getElementById('invite-result');
+  const body = {worldSlug: document.getElementById('invite-world').value};
+  if(IS_FRIEND) body.targetAccount = ACCOUNT;
+  const res = await postJson('/api/invites', body);
+  if(res.ok && res.data.url){
+   document.getElementById('invite-created').style.display = 'block';
+   document.getElementById('invite-created-url').value = res.data.url;
+   result.textContent = '';
+  } else {
+   result.textContent = res.data.error || ('{{ i18n.invite_error }} (HTTP ' + res.status + ')');
+  }
+ });
+ document.getElementById('invite-copy-button').addEventListener('click', async function(){
+  const result = document.getElementById('invite-result');
+  try {
+   await navigator.clipboard.writeText(document.getElementById('invite-created-url').value);
+   result.textContent = '{{ i18n.invite_copied }}';
+  } catch(e) {
+   result.textContent = '{{ i18n.invite_copy_failed }}';
+  }
+ });
+}
+</script>
+</body>
+</html>
