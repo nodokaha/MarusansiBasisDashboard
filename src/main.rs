@@ -66,6 +66,46 @@ struct LocaleDict {
     logout_button: String,
     logged_in_as: String,
     upload_session_expired: String,
+    mypage_title: String,
+    mypage_desc: String,
+    mypage_account_label: String,
+    mypage_status_label: String,
+    mypage_status_logged_in: String,
+    mypage_upload_link: String,
+    mypage_upload_desc: String,
+    approvals_link: String,
+    approvals_desc: String,
+    friends_title: String,
+    friends_desc: String,
+    friends_search_label: String,
+    friends_search_placeholder: String,
+    friends_search_button: String,
+    friends_add_button: String,
+    friends_remove_button: String,
+    friends_list_label: String,
+    friends_empty: String,
+    friends_no_results: String,
+    approvals_title: String,
+    approvals_logged_in: String,
+    approvals_pending: String,
+    approvals_none: String,
+    approvals_code_placeholder: String,
+    approvals_approve: String,
+    approvals_reject: String,
+    approvals_link_title: String,
+    approvals_linked: String,
+    approvals_unlink: String,
+    approvals_unlinked: String,
+    approvals_link_id_placeholder: String,
+    approvals_link_approve: String,
+    approvals_revoke_title: String,
+    approvals_revoke_placeholder: String,
+    approvals_revoke: String,
+    approvals_permanent_title: String,
+    approvals_permanent_desc: String,
+    approvals_to_mypage: String,
+    approvals_to_upload: String,
+    login_authentik: String,
 }
 
 #[derive(Template)]
@@ -162,6 +202,14 @@ struct UploadTemplate {
 #[template(path = "login.html")]
 struct LoginTemplate {
     i18n: LocaleDict,
+}
+
+#[derive(Template)]
+#[template(path = "mypage.html")]
+struct MyPageTemplate {
+    i18n: LocaleDict,
+    account: String,
+    csrf_token: String,
 }
 
 #[derive(Deserialize)]
@@ -268,6 +316,12 @@ async fn main() {
         .route("/login/challenge", axum::routing::post(handle_login_challenge))
         .route("/login/verify", axum::routing::post(handle_login_verify))
         .route("/logout", axum::routing::post(handle_logout))
+        .route("/mypage", get(handle_mypage_page))
+        .route("/lang/{code}", get(handle_lang_switch))
+        .route("/api/accounts/search", axum::routing::post(handle_account_search))
+        .route("/api/friends", get(handle_friend_list))
+        .route("/api/friends/add", axum::routing::post(handle_friend_add))
+        .route("/api/friends/remove", axum::routing::post(handle_friend_remove))
         .route("/approvals", get(handle_approvals_page))
         .route("/approvals/approve", axum::routing::post(handle_approval_decide))
         .route("/approvals/reject", axum::routing::post(handle_approval_reject))
@@ -299,12 +353,27 @@ async fn main() {
 }
 
 fn get_locale(headers: &HeaderMap) -> LocaleDict {
+    let cookie_lang = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cookie| {
+            cookie.split(';').find_map(|part| {
+                part.trim()
+                    .strip_prefix("basis_lang=")
+                    .map(|v| v.to_string())
+            })
+        });
     let accept_lang = headers
         .get("accept-language")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
 
-    let toml_str = if accept_lang.contains("ja") {
+    let japanese = match cookie_lang.as_deref() {
+        Some("ja") => true,
+        Some("en") => false,
+        _ => accept_lang.contains("ja"),
+    };
+    let toml_str = if japanese {
         include_str!("../locales/ja.toml")
     } else {
         include_str!("../locales/en.toml")
@@ -719,7 +788,7 @@ async fn handle_login_page(headers: HeaderMap) -> impl IntoResponse {
         .await
         {
             if status.is_success() {
-                return axum::response::Redirect::to("/upload").into_response();
+                return axum::response::Redirect::to("/mypage").into_response();
             }
         }
     }
@@ -835,6 +904,170 @@ async fn handle_logout(headers: HeaderMap) -> impl IntoResponse {
         response.headers_mut().insert(axum::http::header::SET_COOKIE, cookie);
     }
     response
+}
+
+async fn handle_lang_switch(
+    headers: HeaderMap,
+    Path(code): Path<String>,
+) -> impl IntoResponse {
+    let code = if code == "ja" { "ja" } else { "en" };
+    let referer = headers
+        .get("referer")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            let path = v.split("://").nth(1).and_then(|rest| {
+                rest.find('/').map(|i| &rest[i..])
+            })?;
+            if path.starts_with('/') && !path.starts_with("//") {
+                Some(path.to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "/".to_string());
+    let mut response = axum::response::Redirect::to(&referer).into_response();
+    if let Ok(cookie) = format!(
+        "basis_lang={}; SameSite=Lax; Path=/; Max-Age={}",
+        code,
+        365 * 24 * 60 * 60
+    )
+    .parse()
+    {
+        response
+            .headers_mut()
+            .insert(axum::http::header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+async fn handle_mypage_page(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return axum::response::Redirect::to("/login").into_response(),
+    };
+    match bridge_post(
+        "/internal/session/whoami",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    {
+        Ok((status, value)) if status.is_success() => {
+            let account = value
+                .get("account")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let csrf_token = csrf_token_for_session(&session_token);
+            let i18n = get_locale(&headers);
+            Html(
+                MyPageTemplate {
+                    i18n,
+                    account,
+                    csrf_token,
+                }
+                .render()
+                .unwrap(),
+            )
+            .into_response()
+        }
+        _ => axum::response::Redirect::to("/login").into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct AccountSearchPayload {
+    query: String,
+    csrf: String,
+}
+
+#[derive(Deserialize)]
+struct FriendChangePayload {
+    account: String,
+    csrf: String,
+}
+
+async fn handle_account_search(
+    headers: HeaderMap,
+    Json(payload): Json<AccountSearchPayload>,
+) -> impl IntoResponse {
+    if !origin_ok(&headers) {
+        return json_error(StatusCode::FORBIDDEN, "Cross-origin request refused.");
+    }
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    if !csrf_matches(&session_token, &payload.csrf) {
+        return json_error(StatusCode::FORBIDDEN, "Invalid CSRF token.");
+    }
+    if payload.query.trim().chars().count() < 2 {
+        return (StatusCode::OK, Json(serde_json::json!({ "accounts": [] }))).into_response();
+    }
+    match bridge_post(
+        "/internal/accounts/search",
+        serde_json::json!({ "sessionToken": session_token, "query": payload.query }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn handle_friend_list(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    match bridge_post(
+        "/internal/friends/list",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn friend_change(
+    headers: HeaderMap,
+    payload: FriendChangePayload,
+    bridge_path: &str,
+) -> axum::response::Response {
+    if !origin_ok(&headers) {
+        return json_error(StatusCode::FORBIDDEN, "Cross-origin request refused.");
+    }
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    if !csrf_matches(&session_token, &payload.csrf) {
+        return json_error(StatusCode::FORBIDDEN, "Invalid CSRF token.");
+    }
+    match bridge_post(
+        bridge_path,
+        serde_json::json!({ "sessionToken": session_token, "account": payload.account }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn handle_friend_add(
+    headers: HeaderMap,
+    Json(payload): Json<FriendChangePayload>,
+) -> impl IntoResponse {
+    friend_change(headers, payload, "/internal/friends/add").await
+}
+
+async fn handle_friend_remove(
+    headers: HeaderMap,
+    Json(payload): Json<FriendChangePayload>,
+) -> impl IntoResponse {
+    friend_change(headers, payload, "/internal/friends/remove").await
 }
 
 async fn handle_upload_page(headers: HeaderMap) -> impl IntoResponse {
@@ -1298,6 +1531,7 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let csrf = csrf_token_for_session(&session_token);
+    let i18n = get_locale(&headers);
 
     let mut rows = String::new();
     if let Some(requests) = list.get("requests").and_then(|v| v.as_array()) {
@@ -1310,46 +1544,54 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
             let scope = r.get("scope").and_then(|v| v.as_str()).unwrap_or("");
             rows.push_str(&format!(
                 "<li><code>{}</code> scope: {}<br>\
-                 <input id=\"code-{id}\" placeholder=\"コード\" autocomplete=\"off\"> \
-                 <button onclick=\"decide('/approvals/approve','{id}')\">承認</button> \
-                 <button onclick=\"decide('/approvals/reject','{id}')\">却下</button></li>",
+                 <input id=\"code-{id}\" placeholder=\"{code_placeholder}\" autocomplete=\"off\"> \
+                 <button onclick=\"decide('/approvals/approve','{id}')\">{approve_label}</button> \
+                 <button onclick=\"decide('/approvals/reject','{id}')\">{reject_label}</button></li>",
                 html_escape(did),
                 html_escape(scope),
                 id = html_escape(id),
+                code_placeholder = html_escape(&i18n.approvals_code_placeholder),
+                approve_label = html_escape(&i18n.approvals_approve),
+                reject_label = html_escape(&i18n.approvals_reject),
             ));
         }
     }
     if rows.is_empty() {
-        rows = "<li>保留中の承認要求はありません。</li>".to_string();
+        rows = format!("<li>{}</li>", html_escape(&i18n.approvals_none));
     }
     let link_section = if linked {
-        "<p>Authentik と対応付け済みです。</p>\
-         <button onclick=\"post('/link/unlink',{})\">対応付けを解除</button>"
-            .to_string()
+        format!(
+            "<p>{}</p><button onclick=\"post('/link/unlink',{{}})\">{}</button>",
+            html_escape(&i18n.approvals_linked),
+            html_escape(&i18n.approvals_unlink),
+        )
     } else {
-        "<p>Authentik とは未対応付けです。Authentik でログインすると短命コードが表示されるので、\
-         ここにリンクIDとコードを入れて承認してください。</p>\
-         <input id=\"link-id\" placeholder=\"リンクID\" autocomplete=\"off\"> \
-         <input id=\"link-code\" placeholder=\"コード\" autocomplete=\"off\"> \
-         <button onclick=\"linkApprove()\">対応付けを承認</button>"
-            .to_string()
+        format!(
+            "<p>{}</p><input id=\"link-id\" placeholder=\"{}\" autocomplete=\"off\"> \
+             <input id=\"link-code\" placeholder=\"{}\" autocomplete=\"off\"> \
+             <button onclick=\"linkApprove()\">{}</button>",
+            html_escape(&i18n.approvals_unlinked),
+            html_escape(&i18n.approvals_link_id_placeholder),
+            html_escape(&i18n.approvals_code_placeholder),
+            html_escape(&i18n.approvals_link_approve),
+        )
     };
     Html(format!(
-        "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"UTF-8\">\
-         <title>同等証明の承認</title></head><body>\
-         <h1>同等証明の承認</h1>\
-         <p>{account} としてログイン中（認証方法: {amr}）</p>\
-         <h2>保留中の承認要求</h2><ul>{rows}</ul>\
-         <h2>Authentik 対応付け</h2>{link_section}\
-         <h2>証明の失効</h2>\
-         <input id=\"revoke-jti\" placeholder=\"証明ID (jti)\" autocomplete=\"off\"> \
-         <button onclick=\"revoke()\">失効</button>\
-         <h2>恒久化について</h2>\
-         <p>同等証明は12時間で切れます。よく使う端末は、クライアントの Settings タブから\
-         端末追加（恒久的な紐付け）へ進むのがおすすめです。</p>\
-         <p><a href=\"/upload\">アップロードへ</a></p>\
+        "<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"UTF-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>{title}</title></head><body>\
+         <h1>{title}</h1>\
+         <p>{account} {logged_in} {amr})</p>\
+         <p><a href=\"/lang/ja\">日本語</a> <a href=\"/lang/en\">English</a></p>\
+         <h2>{pending}</h2><ul>{rows}</ul>\
+         <h2>{link_title}</h2>{link_section}\
+         <h2>{revoke_title}</h2>\
+         <input id=\"revoke-jti\" placeholder=\"{revoke_placeholder}\" autocomplete=\"off\"> \
+         <button onclick=\"revoke()\">{revoke_label}</button>\
+         <h2>{permanent_title}</h2><p>{permanent_desc}</p>\
+         <p><a href=\"/mypage\">{to_mypage}</a> <a href=\"/upload\">{to_upload}</a></p>\
          <div id=\"result\"></div>\
-         <script>const CSRF_TOKEN = '{csrf}';\
+<script>const CSRF_TOKEN='{csrf}';\
          async function post(path, body) {{\
            body.csrf = CSRF_TOKEN;\
            const r = await fetch(path, {{method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify(body)}});\
@@ -1360,10 +1602,22 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
          function linkApprove() {{ post('/link/approve', {{linkId: document.getElementById('link-id').value, code: document.getElementById('link-code').value}}); }}\
          function revoke() {{ post('/approvals/revoke', {{jti: document.getElementById('revoke-jti').value}}); }}\
          </script></body></html>",
+        lang = if i18n.approvals_title == "同等証明の承認" { "ja" } else { "en" },
+        title = html_escape(&i18n.approvals_title),
         account = html_escape(&account),
+        logged_in = html_escape(&i18n.approvals_logged_in),
         amr = html_escape(&amr),
+        pending = html_escape(&i18n.approvals_pending),
         rows = rows,
+        link_title = html_escape(&i18n.approvals_link_title),
         link_section = link_section,
+        revoke_title = html_escape(&i18n.approvals_revoke_title),
+        revoke_placeholder = html_escape(&i18n.approvals_revoke_placeholder),
+        revoke_label = html_escape(&i18n.approvals_revoke),
+        permanent_title = html_escape(&i18n.approvals_permanent_title),
+        permanent_desc = html_escape(&i18n.approvals_permanent_desc),
+        to_mypage = html_escape(&i18n.approvals_to_mypage),
+        to_upload = html_escape(&i18n.approvals_to_upload),
         csrf = csrf,
     ))
     .into_response()

@@ -29,7 +29,7 @@
 <div class="container">
     <header class="topbar">
         <h1>📚 {{ i18n.upload_title }}</h1>
-        <div class="flex"><span class="muted">{{ i18n.logged_in_as }} {{ account }}</span><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/">Monitor</a></div>
+        <div class="flex"><span class="muted">{{ i18n.logged_in_as }} {{ account }}</span><a href="/mypage">{{ i18n.mypage_title }}</a><a href="/approvals">{{ i18n.approvals_link }}</a><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
     </header>
     <section class="section">
         <p class="muted">{{ i18n.upload_desc }}</p>
@@ -56,10 +56,6 @@
     </section>
 </div>
 <script>
-// Signed in via the HttpOnly session cookie. Each upload asks the dashboard
-// to mint a fresh single-use ticket against the session server-side; no
-// password or ticket ever passes through this page. The CSRF token below is
-// bound to the session by the dashboard.
 const CSRF_TOKEN = '{{ csrf_token }}';
 document.getElementById('logout').addEventListener('click', async function(){
  await fetch('/logout', {method:'POST', headers:{'X-CSRF-Token': CSRF_TOKEN}});

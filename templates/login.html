@@ -29,7 +29,7 @@
 <div class="container">
     <header class="topbar">
         <h1>🔑 {{ i18n.login_title }}</h1>
-        <div class="flex"><a href="/">Monitor</a></div>
+        <div class="flex"><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
     </header>
     <section class="section">
         <p class="muted">{{ i18n.login_desc }}</p>
@@ -44,15 +44,11 @@
             </div>
             <button type="submit" id="submit">{{ i18n.login_button }}</button>
         </form>
-        <p class="muted"><a href="/login/authentik">Discordでログイン（Authentik）</a></p>
+        <p class="muted"><a href="/login/authentik">{{ i18n.login_authentik }}</a></p>
         <div id="result" class="notice" style="display:none"></div>
     </section>
 </div>
 <script>
-// The proof is computed here in the browser with WebCrypto (same derivation
-// as the Basis client), so the password itself never leaves this page. On
-// success the dashboard sets an HttpOnly session cookie; the session token
-// itself is never exposed to script.
 const enc = new TextEncoder();
 function b64(bytes){ let s=''; bytes.forEach(function(b){ s+=String.fromCharCode(b); }); return btoa(s); }
 function unb64(text){ const s=atob(text); const out=new Uint8Array(s.length); for(let i=0;i<s.length;i++) out[i]=s.charCodeAt(i); return out; }
@@ -89,7 +85,7 @@ document.getElementById('f').addEventListener('submit', async function(ev){
   const proof = await computeProof(password, ch.salt, ch.nonce, normalized);
   const vResp = await fetch('/login/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw, nonce: ch.nonce, proof: proof})});
   if(!vResp.ok) throw new Error('{{ i18n.upload_signin_rejected }} (' + vResp.status + ')');
-  window.location.href = '/upload';
+  window.location.href = '/mypage';
  } catch(err) {
   result.className = 'notice error';
   result.textContent = '{{ i18n.upload_failed }}: ' + err.message;

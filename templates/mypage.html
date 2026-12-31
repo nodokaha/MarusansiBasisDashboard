@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ i18n.title }} - {{ i18n.mypage_title }}</title>
+    <style>
+        :root { color-scheme: light; --bg:#f3f6fb; --panel:#fff; --text:#172033; --muted:#64748b; --line:#dbe3ef; --primary:#2563eb; }
+        * { box-sizing:border-box; }
+        body { font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin:0; padding:24px; background:var(--bg); color:var(--text); }
+        .container { max-width:640px; margin:auto; }
+        .topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+        h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
+        .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; }
+        .flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+        button { font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+        button:hover { filter:brightness(.92); }
+        button:focus-visible, a:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+        .muted { color:var(--muted); font-size:.88rem; }
+        .row { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
+        .row:last-child { border-bottom:0; }
+        .navlink { display:block; padding:14px 0; border-bottom:1px solid var(--line); text-decoration:none; color:inherit; }
+        .navlink:last-child { border-bottom:0; }
+        .navlink strong { color:var(--primary); }
+        .navlink span { display:block; margin-top:4px; }
+        input { font:inherit; border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; flex:1; min-width:0; }
+        input:focus { outline:2px solid #93c5fd; outline-offset:2px; }
+        ul { list-style:none; margin:10px 0 0; padding:0; }
+        li { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); }
+        li:last-child { border-bottom:0; }
+        h2 { font-size:1.05rem; margin:18px 0 0; }
+        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header class="topbar">
+        <h1>👤 {{ i18n.mypage_title }}</h1>
+        <div class="flex"><span class="muted">{{ i18n.logged_in_as }} {{ account }}</span><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
+    </header>
+    <section class="section">
+        <p class="muted">{{ i18n.mypage_desc }}</p>
+        <div class="row"><span class="muted">{{ i18n.mypage_account_label }}</span><strong>{{ account }}</strong></div>
+        <div class="row"><span class="muted">{{ i18n.mypage_status_label }}</span><strong>{{ i18n.mypage_status_logged_in }}</strong></div>
+    </section>
+    <section class="section">
+        <a class="navlink" href="/upload"><strong>📚 {{ i18n.mypage_upload_link }}</strong><span class="muted">{{ i18n.mypage_upload_desc }}</span></a>
+        <a class="navlink" href="/approvals"><strong>✅ {{ i18n.approvals_link }}</strong><span class="muted">{{ i18n.approvals_desc }}</span></a>
+    </section>
+    <section class="section">
+        <h1 style="font-size:1.2rem">🤝 {{ i18n.friends_title }}</h1>
+        <p class="muted">{{ i18n.friends_desc }}</p>
+        <form id="search-form">
+            <label class="muted" for="search-query">{{ i18n.friends_search_label }}</label>
+            <div class="flex" style="margin-top:6px">
+                <input id="search-query" placeholder="{{ i18n.friends_search_placeholder }}" autocomplete="off">
+                <button type="submit">{{ i18n.friends_search_button }}</button>
+            </div>
+        </form>
+        <ul id="search-results"></ul>
+        <h2>{{ i18n.friends_list_label }}</h2>
+        <ul id="friend-list"></ul>
+        <p class="muted" id="friend-empty">{{ i18n.friends_empty }}</p>
+        <div class="muted" id="friend-result"></div>
+    </section>
+</div>
+<script>
+const CSRF_TOKEN = '{{ csrf_token }}';
+document.getElementById('logout').addEventListener('click', async function(){
+ await fetch('/logout', {method:'POST', headers:{'X-CSRF-Token': CSRF_TOKEN}});
+ window.location.href = '/login';
+});
+
+const friendList = document.getElementById('friend-list');
+const friendEmpty = document.getElementById('friend-empty');
+const searchResults = document.getElementById('search-results');
+const friendResult = document.getElementById('friend-result');
+function renderFriends(friends){
+ friendList.innerHTML = '';
+ friendEmpty.style.display = friends.length ? 'none' : 'block';
+ friends.forEach(function(name){
+  const li = document.createElement('li');
+  const span = document.createElement('span'); span.textContent = name;
+  const button = document.createElement('button'); button.type = 'button'; button.textContent = '{{ i18n.friends_remove_button }}';
+  button.addEventListener('click', function(){ changeFriend('/api/friends/remove', name); });
+  li.append(span, button); friendList.appendChild(li);
+ });
+}
+async function loadFriends(){
+ const r = await fetch('/api/friends');
+ if(r.ok){ const data = await r.json(); renderFriends(data.friends || []); }
+}
+async function changeFriend(path, account){
+ const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: account, csrf: CSRF_TOKEN})});
+ const data = await r.json().catch(function(){ return {}; });
+ if(r.ok){ renderFriends(data.friends || []); friendResult.textContent = ''; }
+ else friendResult.textContent = data.error || ('HTTP ' + r.status);
+}
+document.getElementById('search-form').addEventListener('submit', async function(ev){
+ ev.preventDefault();
+ const query = document.getElementById('search-query').value.trim();
+ searchResults.innerHTML = '';
+ const r = await fetch('/api/accounts/search', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({query: query, csrf: CSRF_TOKEN})});
+ const data = await r.json().catch(function(){ return {}; });
+ const accounts = data.accounts || [];
+ if(!accounts.length){
+  const li = document.createElement('li'); li.textContent = '{{ i18n.friends_no_results }}'; searchResults.appendChild(li); return;
+ }
+ accounts.forEach(function(name){
+  const li = document.createElement('li');
+  const span = document.createElement('span'); span.textContent = name;
+  const button = document.createElement('button'); button.type = 'button'; button.textContent = '{{ i18n.friends_add_button }}';
+  button.addEventListener('click', function(){ changeFriend('/api/friends/add', name); });
+  li.append(span, button); searchResults.appendChild(li);
+ });
+});
+loadFriends();
+</script>
+</body>
+</html>

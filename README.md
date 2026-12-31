@@ -1,14 +1,16 @@
 # MarusansiBasisDashboard
 
 A lightweight Rust/Axum dashboard for monitoring and managing a Basis Server,
-with an AccountServ web face: sign-in, default-library upload, equivalence
-credential approvals, and Authentik (OIDC) sign-in.
+with an AccountServ web face: sign-in, my page, user search and friends,
+default-library upload, equivalence credential approvals, and Authentik
+(OIDC) sign-in.
 
 ## Features
 
 - Live server health monitor with player count, capacity, version, traffic counters, and timestamps.
 - Admin panel for connected-player lookup, direct announcements, world loading/unloading, synchronized world switching, and broadcast announcements. **See the security note below: `/admin` has no visitor authentication.**
 - AccountServ sign-in (`/login`) separated from upload (`/upload`): sign in once with an AccountServ account, then upload `.bee` bundles (avatar / world / prop) into the server's default library. The password never leaves the browser; it computes the AccountServ proof with WebCrypto. The session lasts 12 hours (bridge-side, HttpOnly cookie).
+- My page (`/mypage`, sign-in required): account name, sign-in status, links to upload and approvals, user search by account name, and friend add/list/remove. Friends are stored on the AccountServ account.
 - Equivalence credential approvals (`/approvals`): review, approve, or reject pending requests, manage Authentik account linking, and revoke issued credentials.
 - Authentik sign-in (`/login/authentik`, OIDC authorization code + PKCE) alongside password sign-in. Disabled (503) until the `AUTHENTIK_*` variables are set. Verify the Authentik connection in your own deployment before relying on it.
 - Public relay of the bridge's `/.well-known/jwks.json` and `/.well-known/basis-equivalence.json`.
@@ -37,6 +39,8 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 - `/admin` — administrative panel (**no visitor authentication**, see Security)
 - `/login` — AccountServ sign-in (account name + password)
 - `/logout` — end the web session
+- `/mypage` — account, sign-in status, upload/approvals links, user search, friends (sign-in required)
+- `/lang/ja`, `/lang/en` — switch the interface language and save it in a cookie
 - `/upload` — default-library upload (sign-in required)
 - `/approvals` — equivalence credential approvals and Authentik linking (sign-in required)
 - `/login/authentik` — Authentik OIDC sign-in entry (503 until configured)
