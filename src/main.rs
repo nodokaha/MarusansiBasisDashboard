@@ -99,7 +99,9 @@ struct LocaleDict {
     approvals_link_id_placeholder: String,
     approvals_link_approve: String,
     approvals_revoke_title: String,
-    approvals_revoke_placeholder: String,
+    approvals_sessions_desc: String,
+    approvals_sessions_none: String,
+    approvals_session_expires: String,
     approvals_revoke: String,
     approvals_permanent_title: String,
     approvals_permanent_desc: String,
@@ -216,6 +218,13 @@ struct LocaleDict {
     perm_roles_title: String,
     perm_roles_desc: String,
     perm_roles_empty: String,
+    perm_roles_group_empty: String,
+    perm_roles_member_note: String,
+    perm_roles_source_environment: String,
+    perm_member_search_placeholder: String,
+    perm_member_search_button: String,
+    perm_member_search_hint: String,
+    perm_member_search_empty: String,
     perm_grant_title: String,
     perm_grant_desc: String,
     perm_grant_button: String,
@@ -3249,6 +3258,12 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
     )
     .await
     .unwrap_or((StatusCode::BAD_GATEWAY, serde_json::json!({})));
+    let (_, session_list) = bridge_post(
+        "/internal/equiv/sessions",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    .unwrap_or((StatusCode::BAD_GATEWAY, serde_json::json!({})));
     let linked = link
         .get("linked")
         .and_then(|v| v.as_bool())
@@ -3285,6 +3300,35 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
         rows = format!(
             "<li class=\"muted\">{}</li>",
             html_escape(&i18n.approvals_none)
+        );
+    }
+    let mut session_rows = String::new();
+    if let Some(sessions) = session_list.get("sessions").and_then(|v| v.as_array()) {
+        for sess in sessions {
+            let jti = sess.get("jti").and_then(|v| v.as_str()).unwrap_or("");
+            let did = sess.get("did").and_then(|v| v.as_str()).unwrap_or("");
+            let scope = sess.get("scope").and_then(|v| v.as_str()).unwrap_or("");
+            let expires = sess
+                .get("expiresAtUnix")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            session_rows.push_str(&format!(
+                "<li><div class=\"request\"><code>{}</code>\
+                 <span class=\"muted\">scope: {} / {}: <span class=\"exp\" data-ts=\"{}\"></span></span></div>\
+                 <div class=\"flex\"><button class=\"danger\" onclick=\"endSession('{}')\">{}</button></div></li>",
+                html_escape(did),
+                html_escape(scope),
+                html_escape(&i18n.approvals_session_expires),
+                expires,
+                html_escape(jti),
+                html_escape(&i18n.approvals_revoke),
+            ));
+        }
+    }
+    if session_rows.is_empty() {
+        session_rows = format!(
+            "<li class=\"muted\">{}</li>",
+            html_escape(&i18n.approvals_sessions_none)
         );
     }
     let link_section = if linked {
@@ -3350,10 +3394,7 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
          </div></header>\
          <section class=\"section\"><h2>{pending}</h2><ul>{rows}</ul></section>\
          <section class=\"section\"><h2>{link_title}</h2>{link_section}</section>\
-         <section class=\"section\"><h2>{revoke_title}</h2>\
-         <div class=\"flex\">\
-         <input id=\"revoke-jti\" placeholder=\"{revoke_placeholder}\" autocomplete=\"off\"> \
-         <button class=\"danger\" onclick=\"revoke()\">{revoke_label}</button></div></section>\
+         <section class=\"section\"><h2>{revoke_title}</h2><p class=\"muted\">{sessions_desc}</p><ul>{session_rows}</ul></section>\
          <section class=\"section\"><h2>{permanent_title}</h2><p class=\"muted\">{permanent_desc}</p></section>\
          <div id=\"result\" class=\"notice\"></div></div>\
 <script>const CSRF_TOKEN = '{csrf}';\
@@ -3365,7 +3406,8 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
          }}\
          function decide(path, id) {{ post(path, {{requestId: id, code: document.getElementById('code-' + id).value}}); }}\
          function linkApprove() {{ post('/link/approve', {{linkId: document.getElementById('link-id').value, code: document.getElementById('link-code').value}}); }}\
-         function revoke() {{ post('/approvals/revoke', {{jti: document.getElementById('revoke-jti').value}}); }}\
+         function endSession(jti) {{ post('/approvals/revoke', {{jti: jti}}); }}
+         document.querySelectorAll('.exp').forEach(function(el) {{ var ts = parseInt(el.dataset.ts, 10); if (ts > 0) el.textContent = new Date(ts * 1000).toLocaleString(); }});\
          </script></body></html>",
         lang = if i18n.approvals_title == "同等証明の承認" { "ja" } else { "en" },
         title = html_escape(&i18n.approvals_title),
@@ -3377,8 +3419,8 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
         link_title = html_escape(&i18n.approvals_link_title),
         link_section = link_section,
         revoke_title = html_escape(&i18n.approvals_revoke_title),
-        revoke_placeholder = html_escape(&i18n.approvals_revoke_placeholder),
-        revoke_label = html_escape(&i18n.approvals_revoke),
+        sessions_desc = html_escape(&i18n.approvals_sessions_desc),
+        session_rows = session_rows,
         permanent_title = html_escape(&i18n.approvals_permanent_title),
         permanent_desc = html_escape(&i18n.approvals_permanent_desc),
         to_mypage = html_escape(&i18n.approvals_to_mypage),

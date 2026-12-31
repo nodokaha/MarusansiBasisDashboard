@@ -50,6 +50,13 @@ li:last-child { border-bottom:0; }
 .confirm { border:2px solid var(--primary); border-radius:12px; padding:16px; margin-top:14px; background:#eff6ff; overflow-wrap:anywhere; }
 .badge { display:inline-block; padding:2px 10px; border-radius:999px; background:#dbeafe; color:#1d4ed8; font-weight:700; font-size:.85rem; }
 code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+.role-scope { border:1px solid var(--line); border-radius:10px; padding:14px; margin-top:14px; min-width:0; }
+.role-scope > h3 { margin-bottom:4px; overflow-wrap:anywhere; }
+.role-groups { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+.role-group h4 { margin:10px 0 2px; font-size:.95rem; }
+.role-group ul { margin-top:2px; }
+.role-group li { padding:7px 0; }
+@media(max-width:800px) { .role-groups{grid-template-columns:1fr} }
 @media(max-width:800px) { body{padding:12px}.grid{grid-template-columns:1fr}.section{padding:15px}.topbar{align-items:flex-start} }
 </style>
 </head>
@@ -164,8 +171,14 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <h2>🔑 {{ i18n.perm_roles_title }}</h2>
 <p class="muted">{{ i18n.perm_roles_desc }}</p>
 <div class="toolbar"><button type="button" class="secondary" onclick="loadRoles()">{{ i18n.perm_refresh_button }}</button></div>
-<ul id="role-list"></ul>
+<div id="role-groups"></div>
 <p class="muted" id="role-empty">{{ i18n.perm_loading }}</p>
+<h3 style="margin-top:18px">{{ i18n.perm_role_member }}</h3>
+<p class="muted">{{ i18n.perm_member_search_hint }}</p>
+<div class="toolbar"><input id="member-search" type="search" placeholder="{{ i18n.perm_member_search_placeholder }}" autocomplete="off">
+<button type="button" onclick="searchMembers()">{{ i18n.perm_member_search_button }}</button></div>
+<ul id="member-results"></ul>
+<p class="muted" id="member-empty"></p>
 {% if is_admin %}
 <h3 style="margin-top:18px">{{ i18n.perm_grant_title }}</h3>
 <p class="muted">{{ i18n.perm_grant_desc }}</p>
@@ -213,6 +226,9 @@ const TEXT = {
  suspensionsEmpty: "{{ i18n.perm_suspensions_empty }}", removeSuspension: "{{ i18n.perm_suspend_remove_button }}",
  confirmRemove: "{{ i18n.perm_confirm_remove_suspension }}", expires: "{{ i18n.perm_expires_label }}",
  rolesEmpty: "{{ i18n.perm_roles_empty }}", auditEmpty: "{{ i18n.perm_audit_empty }}",
+ groupEmpty: "{{ i18n.perm_roles_group_empty }}", memberNote: "{{ i18n.perm_roles_member_note }}",
+ sourceEnvironment: "{{ i18n.perm_roles_source_environment }}",
+ memberSearchHint: "{{ i18n.perm_member_search_hint }}", memberSearchEmpty: "{{ i18n.perm_member_search_empty }}",
  actor: "{{ i18n.perm_actor_label }}", action: "{{ i18n.perm_action_label }}", created: "{{ i18n.perm_created_label }}",
  confirmClear: "{{ i18n.perm_confirm_clear_worlds }}"
 };
@@ -387,26 +403,126 @@ function reviewSuspension() {
   if (await postJson("/api/admin/suspensions/set", {target: target, scope: scope, hours: hours, reason: reason})) loadSuspensions();
  });
 }
-function loadRoles() {
- return loadList("/api/admin/roles", "role-list", "role-empty", TEXT.rolesEmpty, function(data, list){
-  let rows = data.roles || data.entries || [];
-  if (!rows.length && data.accounts) {
-   data.accounts.forEach(function(entry){
-    if (entry.global && entry.global !== "member") rows.push({account: entry.account, scope: "*", role: entry.global});
-    Object.keys(entry.worlds || {}).forEach(function(slug){
-     rows.push({account: entry.account, scope: slug, role: entry.worlds[slug]});
-    });
+let ROLE_ROWS = [];
+function normalizeRoleRows(data) {
+ let rows = data.roles || data.entries || [];
+ if (!rows.length && data.accounts) {
+  data.accounts.forEach(function(entry){
+   if (entry.global && entry.global !== "member") rows.push({account: entry.account, scope: "*", role: entry.global});
+   Object.keys(entry.worlds || {}).forEach(function(slug){
+    rows.push({account: entry.account, scope: slug, role: entry.worlds[slug]});
    });
-  }
-  rows.forEach(function(row){
-   const li = document.createElement("li");
-   li.appendChild(itemMain(row.account || row.target || "", [scopeLabel(row.scope || "*")]));
-   li.appendChild(make("span", roleLabel(row.role || ""), "badge"));
-   list.appendChild(li);
   });
-  return rows.length;
+ }
+ return rows.filter(function(row){ return row.role === "admin" || row.role === "moderator"; });
+}
+function knownScopes(rows) {
+ const scopes = [{slug: "*", name: TEXT.globalScope}];
+ document.querySelectorAll("#scope-list option").forEach(function(option){
+  if (option.value && option.value !== "*" && !scopes.some(function(scope){ return scope.slug === option.value; })) {
+   scopes.push({slug: option.value, name: option.textContent.trim() || option.value});
+  }
+ });
+ rows.forEach(function(row){
+  const slug = row.scope || "*";
+  if (!scopes.some(function(scope){ return scope.slug === slug; })) scopes.push({slug: slug, name: slug});
+ });
+ return scopes;
+}
+function roleGroup(title, rows) {
+ const group = make("div", "", "role-group");
+ group.appendChild(make("h4", title + " (" + rows.length + ")"));
+ const list = document.createElement("ul");
+ if (!rows.length) {
+  const li = document.createElement("li");
+  li.appendChild(make("span", TEXT.groupEmpty, "muted"));
+  list.appendChild(li);
+ }
+ rows.slice().sort(function(a, b){ return String(a.account || "").localeCompare(String(b.account || "")); }).forEach(function(row){
+  const li = document.createElement("li");
+  li.appendChild(itemMain(row.account || row.target || "", [
+   row.source === "environment" ? TEXT.sourceEnvironment : ""
+  ]));
+  list.appendChild(li);
+ });
+ group.appendChild(list);
+ return group;
+}
+function renderRoleGroups(rows) {
+ const container = document.getElementById("role-groups");
+ container.innerHTML = "";
+ knownScopes(rows).forEach(function(scope){
+  const inScope = rows.filter(function(row){ return (row.scope || "*") === scope.slug; });
+  const section = make("div", "", "role-scope");
+  section.appendChild(make("h3", scope.slug === "*" ? scope.name : scope.name + " (" + scope.slug + ")"));
+  const groups = make("div", "", "role-groups");
+  groups.appendChild(roleGroup(TEXT.admin, inScope.filter(function(row){ return row.role === "admin"; })));
+  groups.appendChild(roleGroup(TEXT.moderator, inScope.filter(function(row){ return row.role === "moderator"; })));
+  const memberGroup = make("div", "", "role-group");
+  memberGroup.appendChild(make("h4", TEXT.member));
+  memberGroup.appendChild(make("p", TEXT.memberNote, "muted"));
+  groups.appendChild(memberGroup);
+  section.appendChild(groups);
+  container.appendChild(section);
  });
 }
+async function loadRoles() {
+ const empty = document.getElementById("role-empty");
+ try {
+  const res = await fetch("/api/admin/roles");
+  const data = await res.json().catch(function(){ return {}; });
+  if (!res.ok) { empty.textContent = failText(res, data); empty.style.display = "block"; return; }
+  ROLE_ROWS = normalizeRoleRows(data);
+  renderRoleGroups(ROLE_ROWS);
+  empty.textContent = ROLE_ROWS.length ? "" : TEXT.rolesEmpty;
+  empty.style.display = ROLE_ROWS.length ? "none" : "block";
+ } catch (err) {
+  empty.textContent = TEXT.error;
+  empty.style.display = "block";
+ }
+}
+function accountRoleBadges(account) {
+ const badges = [];
+ const scopes = knownScopes(ROLE_ROWS);
+ scopes.forEach(function(scope){
+  const row = ROLE_ROWS.find(function(entry){
+   return (entry.scope || "*") === scope.slug &&
+    String(entry.account || "").toLocaleLowerCase() === account.toLocaleLowerCase();
+  });
+  if (scope.slug === "*" || row) {
+   badges.push(scope.name + ": " + roleLabel(row ? row.role : "member"));
+  }
+ });
+ return badges;
+}
+async function searchMembers() {
+ const query = document.getElementById("member-search").value.trim();
+ const list = document.getElementById("member-results");
+ const empty = document.getElementById("member-empty");
+ list.innerHTML = "";
+ if (query.length < 2) { empty.textContent = TEXT.memberSearchHint; return; }
+ try {
+  const res = await fetch("/api/accounts/search", {method: "POST", headers: {"Content-Type": "application/json"},
+   body: JSON.stringify({query: query, csrf: CSRF_TOKEN})});
+  const data = await res.json().catch(function(){ return {}; });
+  if (!res.ok) { empty.textContent = failText(res, data); return; }
+  const accounts = data.accounts || [];
+  accounts.forEach(function(account){
+   const li = document.createElement("li");
+   li.appendChild(itemMain(account, []));
+   const badges = make("span", "", "flex");
+   accountRoleBadges(account).forEach(function(label){ badges.appendChild(make("span", label, "badge")); });
+   li.appendChild(badges);
+   list.appendChild(li);
+  });
+  empty.textContent = accounts.length ? "" : TEXT.memberSearchEmpty;
+ } catch (err) {
+  empty.textContent = TEXT.error;
+ }
+}
+document.getElementById("member-search").addEventListener("keydown", function(event){
+ if (event.key === "Enter") searchMembers();
+});
 function reviewGrant() {
  const target = document.getElementById("grant-target").value.trim();
  const scope = document.getElementById("grant-scope").value.trim();
