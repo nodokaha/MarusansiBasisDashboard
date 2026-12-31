@@ -18,7 +18,7 @@ credential approvals, and Authentik (OIDC) sign-in.
 - Blocking and reporting: block or report users from the friend list and search results, and review or undo your blocks on my page.
 - World list on my page (with `INVITE_WORLDS` set): each world's server address and current player count, with address copy and invite-link creation. A world whose player API cannot be reached shows status unknown instead of a count.
 - Events on my page: scheduled events with time, world, address, and attendees; join or leave an event, create an event for a world from `INVITE_WORLDS`, and delete events you created.
-- Equivalence credential approvals (`/approvals`): review, approve, or reject pending requests, manage Authentik account linking, and revoke issued credentials.
+- Equivalence credential approvals (`/approvals`): review, approve, or reject pending requests, manage Authentik account linking, and end equivalence-credential sessions from the session list.
 - Authentik sign-in (`/login/authentik`, OIDC authorization code + PKCE) alongside password sign-in. Disabled (503) until the `AUTHENTIK_*` variables are set. Verify the Authentik connection in your own deployment before relying on it.
 - Public relay of the bridge's `/.well-known/jwks.json` and `/.well-known/basis-equivalence.json`.
 - Japanese and English interface. The language follows the browser language automatically.
