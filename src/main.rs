@@ -1543,10 +1543,12 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
                 .unwrap_or("");
             let scope = r.get("scope").and_then(|v| v.as_str()).unwrap_or("");
             rows.push_str(&format!(
-                "<li><code>{}</code> scope: {}<br>\
+                "<li><div class=\"request\"><code>{}</code>\
+                 <span class=\"muted\">scope: {}</span></div>\
+                 <div class=\"flex\">\
                  <input id=\"code-{id}\" placeholder=\"{code_placeholder}\" autocomplete=\"off\"> \
                  <button onclick=\"decide('/approvals/approve','{id}')\">{approve_label}</button> \
-                 <button onclick=\"decide('/approvals/reject','{id}')\">{reject_label}</button></li>",
+                 <button class=\"danger\" onclick=\"decide('/approvals/reject','{id}')\">{reject_label}</button></div></li>",
                 html_escape(did),
                 html_escape(scope),
                 id = html_escape(id),
@@ -1557,19 +1559,24 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
         }
     }
     if rows.is_empty() {
-        rows = format!("<li>{}</li>", html_escape(&i18n.approvals_none));
+        rows = format!(
+            "<li class=\"muted\">{}</li>",
+            html_escape(&i18n.approvals_none)
+        );
     }
     let link_section = if linked {
         format!(
-            "<p>{}</p><button onclick=\"post('/link/unlink',{{}})\">{}</button>",
+            "<p class=\"muted\">{}</p>\
+             <div class=\"flex\"><button class=\"danger\" onclick=\"post('/link/unlink',{{}})\">{}</button></div>",
             html_escape(&i18n.approvals_linked),
             html_escape(&i18n.approvals_unlink),
         )
     } else {
         format!(
-            "<p>{}</p><input id=\"link-id\" placeholder=\"{}\" autocomplete=\"off\"> \
+            "<p class=\"muted\">{}</p><div class=\"flex\">\
+             <input id=\"link-id\" placeholder=\"{}\" autocomplete=\"off\"> \
              <input id=\"link-code\" placeholder=\"{}\" autocomplete=\"off\"> \
-             <button onclick=\"linkApprove()\">{}</button>",
+             <button onclick=\"linkApprove()\">{}</button></div>",
             html_escape(&i18n.approvals_unlinked),
             html_escape(&i18n.approvals_link_id_placeholder),
             html_escape(&i18n.approvals_code_placeholder),
@@ -1579,19 +1586,49 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
     Html(format!(
         "<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"UTF-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{title}</title></head><body>\
-         <h1>{title}</h1>\
-         <p>{account} {logged_in} {amr})</p>\
-         <p><a href=\"/lang/ja\">日本語</a> <a href=\"/lang/en\">English</a></p>\
-         <h2>{pending}</h2><ul>{rows}</ul>\
-         <h2>{link_title}</h2>{link_section}\
-         <h2>{revoke_title}</h2>\
+         <title>{title}</title><style>\
+         :root {{ color-scheme: light; --bg:#f3f6fb; --panel:#fff; --text:#172033; --muted:#64748b; --line:#dbe3ef; --primary:#2563eb; --danger:#dc2626; }}\
+         * {{ box-sizing:border-box; }}\
+         body {{ font-family:system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif; margin:0; padding:24px; background:var(--bg); color:var(--text); }}\
+         .container {{ max-width:640px; margin:auto; }}\
+         .topbar {{ display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px; }}\
+         h1 {{ margin:0; font-size:clamp(1.4rem,3vw,2rem); }}\
+         h2 {{ font-size:1.05rem; margin:0 0 12px; }}\
+         .section {{ background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; }}\
+         .flex {{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }}\
+         button {{ font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }}\
+         button.danger {{ background:var(--danger); }}\
+         button:hover {{ filter:brightness(.92); }}\
+         button:focus-visible, a:focus-visible {{ outline:2px solid #93c5fd; outline-offset:2px; }}\
+         input {{ font:inherit; border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; flex:1 1 160px; min-width:0; }}\
+         input:focus {{ outline:2px solid #93c5fd; outline-offset:2px; }}\
+         .muted {{ color:var(--muted); font-size:.88rem; }}\
+         p {{ margin:0 0 12px; }}\
+         .section > p:last-child {{ margin-bottom:0; }}\
+         ul {{ list-style:none; margin:0; padding:0; }}\
+         li {{ display:flex; flex-direction:column; gap:10px; padding:12px 0; border-bottom:1px solid var(--line); }}\
+         li:first-child {{ padding-top:0; }}\
+         li:last-child {{ border-bottom:0; padding-bottom:0; }}\
+         .request {{ display:flex; flex-direction:column; gap:4px; min-width:0; }}\
+         code {{ font-size:.88rem; overflow-wrap:anywhere; word-break:break-word; }}\
+         .notice {{ padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }}\
+         .notice:empty {{ display:none; }}\
+         @media(max-width:800px) {{ body{{padding:12px}}.section{{padding:15px}}.topbar{{align-items:flex-start}} }}\
+         </style></head><body><div class=\"container\">\
+         <header class=\"topbar\">\
+         <h1>✅ {title}</h1>\
+         <div class=\"flex\"><span class=\"muted\">{account} {logged_in} {amr})</span>\
+         <a href=\"/mypage\">{to_mypage}</a><a href=\"/upload\">{to_upload}</a>\
+         <a href=\"/lang/ja\">日本語</a><a href=\"/lang/en\">English</a></div></header>\
+         <section class=\"section\"><h2>{pending}</h2><ul>{rows}</ul></section>\
+         <section class=\"section\"><h2>{link_title}</h2>{link_section}</section>\
+         <section class=\"section\"><h2>{revoke_title}</h2>\
+         <div class=\"flex\">\
          <input id=\"revoke-jti\" placeholder=\"{revoke_placeholder}\" autocomplete=\"off\"> \
-         <button onclick=\"revoke()\">{revoke_label}</button>\
-         <h2>{permanent_title}</h2><p>{permanent_desc}</p>\
-         <p><a href=\"/mypage\">{to_mypage}</a> <a href=\"/upload\">{to_upload}</a></p>\
-         <div id=\"result\"></div>\
-<script>const CSRF_TOKEN='{csrf}';\
+         <button class=\"danger\" onclick=\"revoke()\">{revoke_label}</button></div></section>\
+         <section class=\"section\"><h2>{permanent_title}</h2><p class=\"muted\">{permanent_desc}</p></section>\
+         <div id=\"result\" class=\"notice\"></div></div>\
+<script>const CSRF_TOKEN = '{csrf}';\
          async function post(path, body) {{\
            body.csrf = CSRF_TOKEN;\
            const r = await fetch(path, {{method:'POST', headers:{{'Content-Type':'application/json'}}, body: JSON.stringify(body)}});\
