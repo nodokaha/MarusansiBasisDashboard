@@ -380,6 +380,7 @@ struct PermissionsTemplate {
     account: String,
     csrf_token: String,
     is_admin: bool,
+    is_moderator: bool,
     role_label: String,
     invite_worlds: Vec<InviteWorldOption>,
 }
@@ -926,7 +927,7 @@ async fn handle_admin_redirect() -> impl IntoResponse {
 
 fn forbidden_page(headers: &HeaderMap) -> axum::response::Response {
     let i18n = get_locale(headers);
-    let lang = if i18n.perm_title == "権限・管理" {
+    let lang = if i18n.perm_title == "ワールドアクション" {
         "ja"
     } else {
         "en"
@@ -947,7 +948,7 @@ fn forbidden_page(headers: &HeaderMap) -> axum::response::Response {
 }
 
 async fn handle_permissions_page(headers: HeaderMap) -> impl IntoResponse {
-    let (session_token, account, roles) = match require_role(&headers, 2).await {
+    let (session_token, account, roles) = match require_role(&headers, 1).await {
         Ok(v) => v,
         Err(resp) if resp.status() == StatusCode::UNAUTHORIZED => {
             return axum::response::Redirect::to("/login").into_response()
@@ -958,7 +959,7 @@ async fn handle_permissions_page(headers: HeaderMap) -> impl IntoResponse {
         Err(resp) => return resp,
     };
     let i18n = get_locale(&headers);
-    let lang = if i18n.perm_title == "権限・管理" {
+    let lang = if i18n.perm_title == "ワールドアクション" {
         "ja".to_string()
     } else {
         "en".to_string()
@@ -982,6 +983,7 @@ async fn handle_permissions_page(headers: HeaderMap) -> impl IntoResponse {
             account,
             csrf_token: csrf_token_for_session(&session_token),
             is_admin: roles.is_admin(),
+            is_moderator: roles.is_moderator_or_above(),
             role_label,
             invite_worlds,
         }
@@ -1770,10 +1772,7 @@ async fn handle_mypage_page(headers: HeaderMap) -> impl IntoResponse {
                     name: world.name.clone(),
                 })
                 .collect();
-            let show_admin = fetch_actor_roles(&account)
-                .await
-                .map(|roles| roles.is_moderator_or_above())
-                .unwrap_or(false);
+            let show_admin = true;
             Html(
                 MyPageTemplate {
                     i18n,

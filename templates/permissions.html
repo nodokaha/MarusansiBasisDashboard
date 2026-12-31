@@ -68,15 +68,16 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 </header>
 <p class="muted">{{ i18n.perm_desc }}</p>
 <nav class="nav">
-<a href="#reports">{{ i18n.perm_nav_reports }}</a>
+{% if is_moderator %}<a href="#reports">{{ i18n.perm_nav_reports }}</a>{% endif %}
 <a href="#library">{{ i18n.perm_nav_library }}</a>
-<a href="#announce">{{ i18n.perm_nav_announce }}</a>
+{% if is_moderator %}<a href="#announce">{{ i18n.perm_nav_announce }}</a>
 <a href="#suspensions">{{ i18n.perm_nav_suspensions }}</a>
 <a href="#roles">{{ i18n.perm_nav_roles }}</a>
-<a href="#audit">{{ i18n.perm_nav_audit }}</a>
+<a href="#audit">{{ i18n.perm_nav_audit }}</a>{% endif %}
 </nav>
 <div id="status-message" class="notice" role="status" aria-live="polite"></div>
 
+{% if is_moderator %}
 <section class="section" id="reports">
 <h2>🚩 {{ i18n.perm_reports_title }}</h2>
 <p class="muted">{{ i18n.perm_reports_desc }}</p>
@@ -84,6 +85,7 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <ul id="report-list"></ul>
 <p class="muted" id="report-empty">{{ i18n.perm_loading }}</p>
 </section>
+{% endif %}
 
 <section class="section" id="library">
 <h2>📚 {{ i18n.perm_library_title }}</h2>
@@ -93,6 +95,7 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <p class="muted" id="library-empty">{{ i18n.perm_loading }}</p>
 </section>
 
+{% if is_moderator %}
 <section class="section" id="announce">
 <h2>📢 {{ i18n.perm_announce_title }}</h2>
 <p class="muted">{{ i18n.perm_announce_desc }}</p>
@@ -114,6 +117,7 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <div class="table-wrap" id="worlds-container" aria-live="polite">{{ i18n.perm_loading }}</div>
 </section>
 </div>
+{% endif %}
 
 {% if is_admin %}
 <section class="section">
@@ -145,6 +149,7 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 </section>
 {% endif %}
 
+{% if is_moderator %}
 <section class="section" id="suspensions">
 <h2>⛔ {{ i18n.perm_suspensions_title }}</h2>
 <p class="muted">{{ i18n.perm_suspensions_desc }}</p>
@@ -203,6 +208,7 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <ul id="audit-list"></ul>
 <p class="muted" id="audit-empty">{{ i18n.perm_loading }}</p>
 </section>
+{% endif %}
 </div>
 <datalist id="scope-list">
 <option value="*">{{ i18n.perm_scope_global }}</option>
@@ -345,7 +351,7 @@ function loadLibrary() {
     item.mode !== undefined ? String(item.mode) : (item.kind || ""),
     item.hidden ? TEXT.hidden : ""
    ]));
-   if (!item.hidden) {
+   if (!item.hidden && item.canHide) {
     const button = make("button", TEXT.hide, "danger");
     button.type = "button";
     button.addEventListener("click", async function(){
@@ -520,7 +526,8 @@ async function searchMembers() {
   empty.textContent = TEXT.error;
  }
 }
-document.getElementById("member-search").addEventListener("keydown", function(event){
+const memberSearch = document.getElementById("member-search");
+if (memberSearch) memberSearch.addEventListener("keydown", function(event){
  if (event.key === "Enter") searchMembers();
 });
 function reviewGrant() {
@@ -613,20 +620,24 @@ async function clearWorlds() {
  if (!window.confirm(TEXT.confirmClear)) return;
  if (await apiCall("/admin/worlds/clear", "DELETE")) { status(TEXT.done); loadWorlds(); }
 }
-document.getElementById("player-filter").addEventListener("input", function(e){
+const playerFilter = document.getElementById("player-filter");
+if (playerFilter) playerFilter.addEventListener("input", function(e){
  const q = e.target.value.toLocaleLowerCase();
  document.querySelectorAll("#players-container tbody tr").forEach(function(tr){
   tr.hidden = !tr.textContent.toLocaleLowerCase().includes(q);
  });
 });
-loadReports();
+const IS_MODERATOR = {% if is_moderator %}true{% else %}false{% endif %};
 loadLibrary();
-loadSuspensions();
-loadRoles();
-loadAudit();
-loadPlayers();
-loadWorlds();
-setInterval(function(){ loadPlayers(); loadWorlds(); }, 15000);
+if (IS_MODERATOR) {
+ loadReports();
+ loadSuspensions();
+ loadRoles();
+ loadAudit();
+ loadPlayers();
+ loadWorlds();
+ setInterval(function(){ loadPlayers(); loadWorlds(); }, 15000);
+}
 </script>
 </body>
 </html>

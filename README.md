@@ -9,7 +9,7 @@ credential approvals, and Authentik (OIDC) sign-in.
 ## Features
 
 - Live server health monitor with player count, capacity, version, traffic counters, and timestamps.
-- Permissions and moderation page (`/admin/permissions`, moderator or admin role required): reports, library items, announcements, connected players, loaded worlds, suspensions, roles grouped by whole server and by world into admins, moderators, and members (members are checked with account search, up to 20 results, instead of listing every account), and the audit log. Admins also get role grants and world loading/unloading, synchronized world switching, and clearing worlds. The old `/admin` page is removed; `/admin` redirects to `/admin/permissions`.
+- World Actions page (`/admin/permissions`, sign-in required): every signed-in user sees only the actions available to them. Members see library items and can hide their own. Moderators and admins also see reports, library items, announcements, connected players, loaded worlds, suspensions, roles grouped by whole server and by world into admins, moderators, and members (members are checked with account search, up to 20 results, instead of listing every account), and the audit log. Admins also get role grants and world loading/unloading, synchronized world switching, and clearing worlds. The old `/admin` page is removed; `/admin` redirects to `/admin/permissions`.
 - AccountServ sign-in (`/login`) separated from upload (`/upload`): sign in once with an AccountServ account, then upload `.bee` bundles (avatar / world / prop) into the server's default library. The password never leaves the browser; it computes the AccountServ proof with WebCrypto. The session lasts 12 hours (bridge-side, HttpOnly cookie).
 - My page (`/mypage`, sign-in required): account name, sign-in status, links to upload and approvals, user search by account name, and friend add/list/remove. Friends are stored on the AccountServ account.
 - Friend presence and invites: with `INVITE_WORLDS` set, the friend list shows which world each friend is in (or offline; a world whose player API cannot be reached is shown as status unknown, not offline). Create an invite link for a chosen world, addressed to a friend or open to anyone with the link; list invites you received (with the server address to copy) and invites you created, and revoke your invites. The invite link opens a public page (`/invite/<token>`) showing who invited you, the world, the server address with a copy button, the expiry, and how to join; an expired, revoked, or unknown link shows an explanation instead.
@@ -44,7 +44,7 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 - `/api/health` — HTML health card
 - `/api/health/json` — JSON health data
 - `/admin` — redirects to `/admin/permissions`
-- `/admin/permissions` — permissions and moderation page (sign-in plus moderator or admin role required; role grants and world operations are admin only)
+- `/admin/permissions` — World Actions page (sign-in required; only permitted actions are shown, role grants and world operations are admin only)
 - `/api/admin/roles`, `/api/admin/roles/set` — role list and role grant/change (moderator or above to view, admin to change, CSRF)
 - `/api/admin/reports`, `/api/admin/reports/resolve` — report list and mark resolved (moderator or above; resolve needs CSRF and a reason)
 - `/api/admin/suspensions`, `/api/admin/suspensions/set`, `/api/admin/suspensions/remove` — suspension list, suspend, and remove (moderator or above; changes need CSRF and a reason)
@@ -111,8 +111,9 @@ docker compose logs -f marusansi-basis-dashboard
 
 ## Security
 
-The permissions and moderation page and its APIs require a live AccountServ
-web session and a moderator or admin role. Role grants and world operations
+The World Actions page requires a live AccountServ web session and shows
+only the actions the signed-in user's role allows. Its moderation APIs
+require a moderator or admin role. Role grants and world operations
 (load, switch, clear, unload) require an admin role. State-changing requests
 need the CSRF token and a same-site Origin. The bridge decides the final
 permission for every action and returns 403 when permission is insufficient;
@@ -140,7 +141,7 @@ cargo test
 cargo run
 ```
 
-The permissions and moderation page uses these bridge endpoints, all
+The World Actions page uses these bridge endpoints, all
 `POST` with the `X-Bridge-Secret` header. `actor` is the signed-in account.
 `scope` is `*` for the whole server or a world slug. `role` is `admin`,
 `moderator`, or `member`.
