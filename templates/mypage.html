@@ -67,6 +67,14 @@
     <section class="section">
         <a class="navlink" href="/upload"><strong>📚 {{ i18n.mypage_upload_link }}</strong><span class="muted">{{ i18n.mypage_upload_desc }}</span></a>
         <a class="navlink" href="/approvals"><strong>✅ {{ i18n.approvals_link }}</strong><span class="muted">{{ i18n.approvals_desc }}</span></a>
+        {% if show_admin %}<a class="navlink" href="/admin/permissions"><strong>🛡️ {{ i18n.perm_link }}</strong><span class="muted">{{ i18n.perm_link_desc }}</span></a>{% endif %}
+    </section>
+    <section class="section">
+        <h1 style="font-size:1.2rem">📚 {{ i18n.perm_library_mine_title }}</h1>
+        <p class="muted">{{ i18n.perm_library_mine_desc }}</p>
+        <ul id="library-mine-list"></ul>
+        <p class="muted" id="library-mine-empty">{{ i18n.perm_loading }}</p>
+        <div class="muted" id="library-mine-result"></div>
     </section>
     <section class="section">
         <h1 style="font-size:1.2rem">🔔 {{ i18n.notifications_title }} <span class="badge" id="notification-unread" title="{{ i18n.notifications_unread_label }}" style="display:none"></span></h1>
@@ -684,6 +692,47 @@ loadProfile();
 loadBlocks();
 loadWorlds();
 loadEvents();
+async function loadLibraryMine(){
+ const list = document.getElementById('library-mine-list');
+ const empty = document.getElementById('library-mine-empty');
+ const result = document.getElementById('library-mine-result');
+ try {
+  const r = await fetch('/api/library/items');
+  const data = await r.json().catch(function(){ return {}; });
+  list.innerHTML = '';
+  if(!r.ok){ empty.textContent = r.status === 403 ? '{{ i18n.perm_forbidden }}' : '{{ i18n.perm_error }}'; return; }
+  const items = (data.items || data.library || []).filter(function(item){
+   return (item.owner || item.account || '') === MY_ACCOUNT;
+  });
+  empty.textContent = items.length ? '' : '{{ i18n.perm_library_empty }}';
+  empty.style.display = items.length ? 'none' : 'block';
+  items.forEach(function(item){
+   const li = document.createElement('li');
+   const main = inviteMainElement(item.name || item.title || String(item.id), [
+    item.hidden ? '{{ i18n.perm_library_hidden }}' : ''
+   ]);
+   li.appendChild(main);
+   if(!item.hidden){
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'danger';
+    button.textContent = '{{ i18n.perm_library_hide_button }}';
+    button.addEventListener('click', async function(){
+     const reason = window.prompt('{{ i18n.perm_reason_placeholder }}');
+     if(!reason || !reason.trim()) return;
+     if(!window.confirm('{{ i18n.perm_confirm_hide }}')) return;
+     const res = await postJson('/api/library/hide', {id: item.id, reason: reason.trim()});
+     if(res.ok){ result.textContent = '{{ i18n.perm_done }}'; loadLibraryMine(); }
+     else result.textContent = res.status === 403 ? '{{ i18n.perm_forbidden }}' : (res.data.error || '{{ i18n.perm_error }}');
+    });
+    li.appendChild(button);
+   }
+   list.appendChild(li);
+  });
+ } catch(err) {
+  empty.textContent = '{{ i18n.perm_error }}';
+ }
+}
+loadLibraryMine();
 </script>
 </body>
 </html>

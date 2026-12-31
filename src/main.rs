@@ -192,6 +192,99 @@ struct LocaleDict {
     events_attendees_label: String,
     events_created_by_label: String,
     events_error: String,
+    perm_title: String,
+    perm_desc: String,
+    perm_link: String,
+    perm_link_desc: String,
+    perm_forbidden_title: String,
+    perm_forbidden_desc: String,
+    perm_your_role: String,
+    perm_role_admin: String,
+    perm_role_moderator: String,
+    perm_role_member: String,
+    perm_scope_global: String,
+    perm_scope_label: String,
+    perm_target_label: String,
+    perm_reason_label: String,
+    perm_reason_placeholder: String,
+    perm_confirm_title: String,
+    perm_confirm_button: String,
+    perm_cancel_button: String,
+    perm_done: String,
+    perm_error: String,
+    perm_forbidden: String,
+    perm_roles_title: String,
+    perm_roles_desc: String,
+    perm_roles_empty: String,
+    perm_grant_title: String,
+    perm_grant_desc: String,
+    perm_grant_button: String,
+    perm_reports_title: String,
+    perm_reports_desc: String,
+    perm_reports_empty: String,
+    perm_report_resolve_button: String,
+    perm_report_from: String,
+    perm_report_target: String,
+    perm_suspensions_title: String,
+    perm_suspensions_desc: String,
+    perm_suspensions_empty: String,
+    perm_suspend_button: String,
+    perm_suspend_remove_button: String,
+    perm_duration_label: String,
+    perm_duration_1h: String,
+    perm_duration_1d: String,
+    perm_duration_7d: String,
+    perm_duration_30d: String,
+    perm_duration_forever: String,
+    perm_audit_title: String,
+    perm_audit_desc: String,
+    perm_audit_empty: String,
+    perm_library_title: String,
+    perm_library_desc: String,
+    perm_library_empty: String,
+    perm_library_hide_button: String,
+    perm_library_owner: String,
+    perm_library_hidden: String,
+    perm_announce_title: String,
+    perm_announce_desc: String,
+    perm_announce_placeholder: String,
+    perm_announce_button: String,
+    perm_players_title: String,
+    perm_worlds_title: String,
+    perm_world_ops_title: String,
+    perm_refresh_button: String,
+    perm_search_players_placeholder: String,
+    perm_clear_worlds_button: String,
+    perm_load_world_title: String,
+    perm_switch_world_title: String,
+    perm_url_label: String,
+    perm_password_optional_label: String,
+    perm_persistent_label: String,
+    perm_strategy_label: String,
+    perm_strategy_synchronized: String,
+    perm_strategy_immediate: String,
+    perm_load_button: String,
+    perm_switch_button: String,
+    perm_switch_announce_label: String,
+    perm_delay_label: String,
+    perm_nav_reports: String,
+    perm_nav_library: String,
+    perm_nav_announce: String,
+    perm_nav_suspensions: String,
+    perm_nav_roles: String,
+    perm_nav_audit: String,
+    perm_back_mypage: String,
+    perm_account_label: String,
+    perm_expires_label: String,
+    perm_created_label: String,
+    perm_action_label: String,
+    perm_actor_label: String,
+    perm_confirm_hide: String,
+    perm_confirm_remove_suspension: String,
+    perm_confirm_clear_worlds: String,
+    perm_loading: String,
+    perm_library_mine_title: String,
+    perm_library_mine_desc: String,
 }
 
 #[derive(Template)]
@@ -271,9 +364,15 @@ struct AnnouncePayload {
 }
 
 #[derive(Template)]
-#[template(path = "admin.html")]
-struct AdminTemplate {
+#[template(path = "permissions.html")]
+struct PermissionsTemplate {
     i18n: LocaleDict,
+    lang: String,
+    account: String,
+    csrf_token: String,
+    is_admin: bool,
+    role_label: String,
+    invite_worlds: Vec<InviteWorldOption>,
 }
 
 #[derive(Template)]
@@ -314,6 +413,7 @@ struct MyPageTemplate {
     account: String,
     csrf_token: String,
     invite_worlds: Vec<InviteWorldOption>,
+    show_admin: bool,
 }
 
 #[derive(Template)]
@@ -438,7 +538,19 @@ async fn main() {
         .route("/", get(handle_index))
         .route("/api/health", get(handle_health))
         .route("/api/health/json", get(handle_health_json))
-        .route("/admin", get(handle_admin))
+        .route("/admin", get(handle_admin_redirect))
+        .route("/admin/permissions", get(handle_permissions_page))
+        .route("/api/me/roles", get(handle_my_roles))
+        .route("/api/admin/roles", get(handle_admin_roles_list))
+        .route("/api/admin/roles/set", axum::routing::post(handle_admin_roles_set))
+        .route("/api/admin/reports", get(handle_admin_reports_list))
+        .route("/api/admin/reports/resolve", axum::routing::post(handle_admin_reports_resolve))
+        .route("/api/admin/audit", get(handle_admin_audit_list))
+        .route("/api/admin/suspensions", get(handle_admin_suspensions_list))
+        .route("/api/admin/suspensions/set", axum::routing::post(handle_admin_suspensions_set))
+        .route("/api/admin/suspensions/remove", axum::routing::post(handle_admin_suspensions_remove))
+        .route("/api/library/items", get(handle_library_items))
+        .route("/api/library/hide", axum::routing::post(handle_library_hide))
         .route("/admin/players", get(handle_get_players))
         .route("/admin/worlds", get(handle_get_worlds))
         .route("/admin/worlds/load", axum::routing::post(handle_post_world_load))
@@ -659,12 +771,469 @@ async fn handle_health_json() -> impl IntoResponse {
     }
 }
 
-async fn handle_admin(headers: HeaderMap) -> Html<String> {
-    let i18n = get_locale(&headers);
-    Html(AdminTemplate { i18n }.render().unwrap())
+fn role_rank(role: &str) -> u8 {
+    match role.trim().to_ascii_lowercase().as_str() {
+        "admin" => 3,
+        "moderator" => 2,
+        "member" => 1,
+        _ => 0,
+    }
 }
 
+#[derive(Debug, Clone, Default)]
+struct ActorRoles {
+    global: String,
+    worlds: std::collections::HashMap<String, String>,
+}
+
+impl ActorRoles {
+    fn max_rank(&self) -> u8 {
+        let mut rank = role_rank(&self.global);
+        for role in self.worlds.values() {
+            rank = rank.max(role_rank(role));
+        }
+        rank
+    }
+
+    fn is_moderator_or_above(&self) -> bool {
+        self.max_rank() >= 2
+    }
+
+    fn is_admin(&self) -> bool {
+        self.max_rank() >= 3
+    }
+
+    fn label_key(&self) -> &'static str {
+        match self.max_rank() {
+            3 => "admin",
+            2 => "moderator",
+            _ => "member",
+        }
+    }
+}
+
+fn parse_actor_roles(value: &serde_json::Value) -> ActorRoles {
+    let global = value
+        .get("global")
+        .and_then(|v| v.as_str())
+        .unwrap_or("member")
+        .to_string();
+    let mut worlds = std::collections::HashMap::new();
+    if let Some(map) = value.get("worlds").and_then(|v| v.as_object()) {
+        for (slug, role) in map {
+            if let Some(role) = role.as_str() {
+                worlds.insert(slug.clone(), role.to_string());
+            }
+        }
+    }
+    ActorRoles { global, worlds }
+}
+
+async fn fetch_actor_roles(account: &str) -> Result<ActorRoles, axum::response::Response> {
+    match bridge_post(
+        "/internal/roles/get",
+        serde_json::json!({ "account": account }),
+    )
+    .await
+    {
+        Ok((status, value)) if status.is_success() => Ok(parse_actor_roles(&value)),
+        Ok((status, value)) => Err((status, Json(value)).into_response()),
+        Err(_) => Err(json_error(
+            StatusCode::BAD_GATEWAY,
+            "Internal bridge is unreachable.",
+        )),
+    }
+}
+
+fn forbidden_response() -> axum::response::Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error": "Insufficient permission.",
+            "code": "forbidden",
+        })),
+    )
+        .into_response()
+}
+
+async fn require_role(
+    headers: &HeaderMap,
+    min_rank: u8,
+) -> Result<(String, String, ActorRoles), axum::response::Response> {
+    let (session_token, account, _amr) = match require_session(headers).await {
+        Some(v) => v,
+        None => {
+            return Err(json_error(
+                StatusCode::UNAUTHORIZED,
+                "Sign in required.",
+            ))
+        }
+    };
+    let roles = fetch_actor_roles(&account).await?;
+    if roles.max_rank() < min_rank {
+        return Err(forbidden_response());
+    }
+    Ok((session_token, account, roles))
+}
+
+fn check_csrf_header(
+    headers: &HeaderMap,
+    session_token: &str,
+) -> Result<(), axum::response::Response> {
+    let supplied = headers
+        .get("x-csrf-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    check_csrf_and_origin(headers, session_token, supplied)
+}
+
+fn valid_scope(scope: &str) -> bool {
+    let scope = scope.trim();
+    scope == "*"
+        || (!scope.is_empty()
+            && scope.chars().count() <= 64
+            && scope
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+}
+
+fn valid_target(target: &str) -> bool {
+    let target = target.trim();
+    !target.is_empty() && target.chars().count() <= 128
+}
+
+fn valid_reason(reason: &str) -> bool {
+    let reason = reason.trim();
+    !reason.is_empty() && reason.chars().count() <= 1000
+}
+
+fn valid_suspension_hours(hours: Option<i64>) -> bool {
+    matches!(hours, None | Some(1) | Some(24) | Some(168) | Some(720))
+}
+
+async fn handle_admin_redirect() -> impl IntoResponse {
+    axum::response::Redirect::permanent("/admin/permissions")
+}
+
+fn forbidden_page(headers: &HeaderMap) -> axum::response::Response {
+    let i18n = get_locale(headers);
+    let lang = if i18n.perm_title == "権限・管理" {
+        "ja"
+    } else {
+        "en"
+    };
+    let html = format!(
+        "<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"UTF-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>{title}</title><style>body{{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f6fb;color:#172033}}\
+         main{{max-width:640px;margin:auto;background:#fff;border:1px solid #dbe3ef;border-radius:12px;padding:20px}}\
+         p{{color:#64748b;overflow-wrap:anywhere}}</style></head><body><main>\
+         <h1>{title}</h1><p>{desc}</p><p><a href=\"/mypage\">{back}</a></p></main></body></html>",
+        lang = lang,
+        title = html_escape(&i18n.perm_forbidden_title),
+        desc = html_escape(&i18n.perm_forbidden_desc),
+        back = html_escape(&i18n.perm_back_mypage),
+    );
+    (StatusCode::FORBIDDEN, Html(html)).into_response()
+}
+
+async fn handle_permissions_page(headers: HeaderMap) -> impl IntoResponse {
+    let (session_token, account, roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) if resp.status() == StatusCode::UNAUTHORIZED => {
+            return axum::response::Redirect::to("/login").into_response()
+        }
+        Err(resp) if resp.status() == StatusCode::FORBIDDEN => {
+            return forbidden_page(&headers)
+        }
+        Err(resp) => return resp,
+    };
+    let i18n = get_locale(&headers);
+    let lang = if i18n.perm_title == "権限・管理" {
+        "ja".to_string()
+    } else {
+        "en".to_string()
+    };
+    let role_label = match roles.label_key() {
+        "admin" => i18n.perm_role_admin.clone(),
+        "moderator" => i18n.perm_role_moderator.clone(),
+        _ => i18n.perm_role_member.clone(),
+    };
+    let invite_worlds = invite_worlds()
+        .iter()
+        .map(|world| InviteWorldOption {
+            slug: world.slug.clone(),
+            name: world.name.clone(),
+        })
+        .collect();
+    Html(
+        PermissionsTemplate {
+            i18n,
+            lang,
+            account,
+            csrf_token: csrf_token_for_session(&session_token),
+            is_admin: roles.is_admin(),
+            role_label,
+            invite_worlds,
+        }
+        .render()
+        .unwrap(),
+    )
+    .into_response()
+}
+
+async fn handle_my_roles(headers: HeaderMap) -> impl IntoResponse {
+    let (_session_token, account, _amr) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    match bridge_post(
+        "/internal/roles/get",
+        serde_json::json!({ "account": account }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn admin_bridge_list(
+    headers: &HeaderMap,
+    bridge_path: &str,
+) -> axum::response::Response {
+    let (_session_token, account, _roles) = match require_role(headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    bridge_passthrough(bridge_path, serde_json::json!({ "actor": account })).await
+}
+
+async fn handle_admin_roles_list(headers: HeaderMap) -> impl IntoResponse {
+    admin_bridge_list(&headers, "/internal/roles/list").await
+}
+
+async fn handle_admin_reports_list(headers: HeaderMap) -> impl IntoResponse {
+    admin_bridge_list(&headers, "/internal/reports/list").await
+}
+
+async fn handle_admin_audit_list(headers: HeaderMap) -> impl IntoResponse {
+    admin_bridge_list(&headers, "/internal/audit/list").await
+}
+
+async fn handle_admin_suspensions_list(headers: HeaderMap) -> impl IntoResponse {
+    admin_bridge_list(&headers, "/internal/suspensions/list").await
+}
+
+#[derive(Deserialize)]
+struct RoleSetPayload {
+    target: String,
+    scope: String,
+    role: String,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_admin_roles_set(
+    headers: HeaderMap,
+    Json(payload): Json<RoleSetPayload>,
+) -> impl IntoResponse {
+    let (session_token, account, _roles) = match require_role(&headers, 3).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let target = payload.target.trim().to_string();
+    let scope = payload.scope.trim().to_string();
+    let role = payload.role.trim().to_ascii_lowercase();
+    let reason = payload.reason.trim().to_string();
+    if !valid_target(&target)
+        || !valid_scope(&scope)
+        || !matches!(role.as_str(), "admin" | "moderator" | "member")
+        || !valid_reason(&reason)
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid role change.");
+    }
+    bridge_passthrough(
+        "/internal/roles/set",
+        serde_json::json!({
+            "actor": account,
+            "target": target,
+            "scope": scope,
+            "role": role,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct ReportResolvePayload {
+    id: serde_json::Value,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_admin_reports_resolve(
+    headers: HeaderMap,
+    Json(payload): Json<ReportResolvePayload>,
+) -> impl IntoResponse {
+    let (session_token, account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let reason = payload.reason.trim().to_string();
+    if !valid_reason(&reason) {
+        return json_error(StatusCode::BAD_REQUEST, "Reason is required.");
+    }
+    bridge_passthrough(
+        "/internal/reports/resolve",
+        serde_json::json!({
+            "actor": account,
+            "id": payload.id,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct SuspensionSetPayload {
+    target: String,
+    scope: String,
+    hours: Option<i64>,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_admin_suspensions_set(
+    headers: HeaderMap,
+    Json(payload): Json<SuspensionSetPayload>,
+) -> impl IntoResponse {
+    let (session_token, account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let target = payload.target.trim().to_string();
+    let scope = payload.scope.trim().to_string();
+    let reason = payload.reason.trim().to_string();
+    if !valid_target(&target)
+        || !valid_scope(&scope)
+        || !valid_suspension_hours(payload.hours)
+        || !valid_reason(&reason)
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid suspension.");
+    }
+    bridge_passthrough(
+        "/internal/suspensions/set",
+        serde_json::json!({
+            "actor": account,
+            "target": target,
+            "scope": scope,
+            "hours": payload.hours,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct SuspensionRemovePayload {
+    target: String,
+    scope: String,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_admin_suspensions_remove(
+    headers: HeaderMap,
+    Json(payload): Json<SuspensionRemovePayload>,
+) -> impl IntoResponse {
+    let (session_token, account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let target = payload.target.trim().to_string();
+    let scope = payload.scope.trim().to_string();
+    let reason = payload.reason.trim().to_string();
+    if !valid_target(&target) || !valid_scope(&scope) || !valid_reason(&reason) {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid suspension removal.");
+    }
+    bridge_passthrough(
+        "/internal/suspensions/remove",
+        serde_json::json!({
+            "actor": account,
+            "target": target,
+            "scope": scope,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+async fn handle_library_items(headers: HeaderMap) -> impl IntoResponse {
+    let (_session_token, account, _amr) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    bridge_passthrough(
+        "/internal/library/list",
+        serde_json::json!({ "actor": account }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct LibraryHidePayload {
+    id: serde_json::Value,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_library_hide(
+    headers: HeaderMap,
+    Json(payload): Json<LibraryHidePayload>,
+) -> impl IntoResponse {
+    let (session_token, account, _amr) = match require_session(&headers).await {
+        Some(v) => v,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let reason = payload.reason.trim().to_string();
+    if !valid_reason(&reason) {
+        return json_error(StatusCode::BAD_REQUEST, "Reason is required.");
+    }
+    bridge_passthrough(
+        "/internal/library/hide",
+        serde_json::json!({
+            "actor": account,
+            "id": payload.id,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+
 async fn handle_get_players(headers: HeaderMap) -> impl IntoResponse {
+    let (_session_token, _account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+
     let i18n = get_locale(&headers);
     match send_api_request::<()>(reqwest::Method::GET, "/api/players", None).await {
         Ok(res) if res.status().is_success() => {
@@ -684,6 +1253,11 @@ async fn handle_get_players(headers: HeaderMap) -> impl IntoResponse {
 }
 
 async fn handle_get_worlds(headers: HeaderMap) -> impl IntoResponse {
+    let (_session_token, _account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+
     let i18n = get_locale(&headers);
     match send_api_request::<()>(reqwest::Method::GET, "/api/worlds", None).await {
         Ok(res) if res.status().is_success() => {
@@ -702,51 +1276,99 @@ async fn handle_get_worlds(headers: HeaderMap) -> impl IntoResponse {
     }
 }
 
-async fn handle_post_world_load(Json(payload): Json<LoadWorldPayload>) -> impl IntoResponse {
+async fn handle_post_world_load(headers: HeaderMap, Json(payload): Json<LoadWorldPayload>) -> impl IntoResponse {
+    let (session_token, _account, _roles) = match require_role(&headers, 3).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_header(&headers, &session_token) {
+        return resp;
+    }
+
     info!("Triggering world load for URL: {}", payload.url);
     match send_api_request(reqwest::Method::POST, "/api/worlds", Some(payload)).await {
-        Ok(res) if res.status().is_success() => StatusCode::OK,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
+        Ok(res) if res.status().is_success() => StatusCode::OK.into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
-async fn handle_delete_world(Path(net_id): Path<String>) -> impl IntoResponse {
+async fn handle_delete_world(headers: HeaderMap, Path(net_id): Path<String>) -> impl IntoResponse {
+    let (session_token, _account, _roles) = match require_role(&headers, 3).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_header(&headers, &session_token) {
+        return resp;
+    }
+
     info!("Triggering world unload for ID: {}", net_id);
     match send_api_request::<()>(reqwest::Method::DELETE, &format!("/api/worlds/{}", net_id), None).await {
-        Ok(res) if res.status().is_success() => StatusCode::OK,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
+        Ok(res) if res.status().is_success() => StatusCode::OK.into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
-async fn handle_clear_worlds() -> impl IntoResponse {
+async fn handle_clear_worlds(headers: HeaderMap) -> impl IntoResponse {
+    let (session_token, _account, _roles) = match require_role(&headers, 3).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_header(&headers, &session_token) {
+        return resp;
+    }
+
     info!("Triggering clear-all worlds command");
     match send_api_request::<()>(reqwest::Method::DELETE, "/api/worlds", None).await {
-        Ok(res) if res.status().is_success() => StatusCode::OK,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
+        Ok(res) if res.status().is_success() => StatusCode::OK.into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
-async fn handle_switch_world(Json(payload): Json<SwitchWorldPayload>) -> impl IntoResponse {
+async fn handle_switch_world(headers: HeaderMap, Json(payload): Json<SwitchWorldPayload>) -> impl IntoResponse {
+    let (session_token, _account, _roles) = match require_role(&headers, 3).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_header(&headers, &session_token) {
+        return resp;
+    }
+
     info!("Triggering world switch sync to URL: {} with delay: {}s", payload.url, payload.delay);
     match send_api_request(reqwest::Method::POST, "/api/worlds/switch", Some(payload)).await {
-        Ok(res) if res.status().is_success() => StatusCode::OK,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
+        Ok(res) if res.status().is_success() => StatusCode::OK.into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
-async fn handle_announce_all(Json(payload): Json<AnnouncePayload>) -> impl IntoResponse {
+async fn handle_announce_all(headers: HeaderMap, Json(payload): Json<AnnouncePayload>) -> impl IntoResponse {
+    let (session_token, _account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_header(&headers, &session_token) {
+        return resp;
+    }
+
     info!("Broadcasting global announcement: {}", payload.message);
     match send_api_request(reqwest::Method::POST, "/api/announce", Some(payload)).await {
-        Ok(res) if res.status().is_success() => StatusCode::OK,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
+        Ok(res) if res.status().is_success() => StatusCode::OK.into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
-async fn handle_announce_user(Path(uuid): Path<String>, Json(payload): Json<AnnouncePayload>) -> impl IntoResponse {
+async fn handle_announce_user(headers: HeaderMap, Path(uuid): Path<String>, Json(payload): Json<AnnouncePayload>) -> impl IntoResponse {
+    let (session_token, _account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_header(&headers, &session_token) {
+        return resp;
+    }
+
     info!("Sending targeted announcement to user [{}]: {}", uuid, payload.message);
     match send_api_request(reqwest::Method::POST, &format!("/api/announce/{}", uuid), Some(payload)).await {
-        Ok(res) if res.status().is_success() => StatusCode::OK,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
+        Ok(res) if res.status().is_success() => StatusCode::OK.into_response(),
+        _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -1139,12 +1761,17 @@ async fn handle_mypage_page(headers: HeaderMap) -> impl IntoResponse {
                     name: world.name.clone(),
                 })
                 .collect();
+            let show_admin = fetch_actor_roles(&account)
+                .await
+                .map(|roles| roles.is_moderator_or_above())
+                .unwrap_or(false);
             Html(
                 MyPageTemplate {
                     i18n,
                     account,
                     csrf_token,
                     invite_worlds,
+                    show_admin,
                 }
                 .render()
                 .unwrap(),
@@ -3244,4 +3871,39 @@ mod tests {
         assert_eq!(masked_uri("/login/authentik/callback?code=secret"), "/login/authentik/callback");
         assert_eq!(masked_uri("/mypage"), "/mypage");
     }
+    #[test]
+    fn actor_roles_use_strongest_scope() {
+        let roles = parse_actor_roles(&serde_json::json!({
+            "global": "member",
+            "worlds": { "sankaku": "moderator", "cyberia": "member" }
+        }));
+        assert!(roles.is_moderator_or_above());
+        assert!(!roles.is_admin());
+        assert_eq!(roles.label_key(), "moderator");
+        let roles = parse_actor_roles(&serde_json::json!({
+            "global": "admin",
+            "worlds": {}
+        }));
+        assert!(roles.is_admin());
+        let roles = parse_actor_roles(&serde_json::json!({}));
+        assert!(!roles.is_moderator_or_above());
+        assert_eq!(roles.label_key(), "member");
+    }
+
+    #[test]
+    fn permission_inputs_are_validated() {
+        assert!(valid_scope("*"));
+        assert!(valid_scope("sankaku"));
+        assert!(!valid_scope(""));
+        assert!(!valid_scope("a/b"));
+        assert!(valid_target("alice"));
+        assert!(!valid_target("  "));
+        assert!(valid_reason("spam"));
+        assert!(!valid_reason(""));
+        assert!(valid_suspension_hours(None));
+        assert!(valid_suspension_hours(Some(24)));
+        assert!(!valid_suspension_hours(Some(2)));
+        assert!(!valid_suspension_hours(Some(-1)));
+    }
+
 }
