@@ -12,7 +12,12 @@
         .topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
         h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
         .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; }
-        .flex { display:flex; gap:10px; align-items:center; }
+        .flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+        .topbar .flex { flex-wrap:wrap; min-width:0; }
+        .topbar a, .topbar button { white-space:nowrap; flex:none; }
+        .topbar h1 { min-width:0; }
+        .topbar .flex { flex:1 1 auto; justify-content:flex-end; }
+        .flex > * { min-width:0; }
         button, select, input { font:inherit; }
         button { background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
         button:hover { filter:brightness(.92); } button:disabled { opacity:.55; cursor:wait; }
@@ -22,14 +27,14 @@
         .muted { color:var(--muted); font-size:.88rem; }
         .notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
         .notice.error { background:#fef2f2; color:#b91c1c; }
-        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
+        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{flex-direction:column;align-items:flex-start}.topbar .flex{justify-content:flex-start;width:100%} }
     </style>
 </head>
 <body>
 <div class="container">
     <header class="topbar">
         <h1>🔑 {{ i18n.login_title }}</h1>
-        <div class="flex"><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
+        <div class="flex"><a href="/">Monitor</a></div>
     </header>
     <section class="section">
         <p class="muted">{{ i18n.login_desc }}</p>
@@ -44,12 +49,18 @@
             </div>
             <button type="submit" id="submit">{{ i18n.login_button }}</button>
         </form>
-        <p class="muted"><a href="/login/authentik">{{ i18n.login_authentik }}</a></p>
+        <p class="muted"><a id="authentik-link" href="/login/authentik">{{ i18n.login_authentik }}</a></p>
         <div id="result" class="notice" style="display:none"></div>
     </section>
 </div>
 <script>
 const enc = new TextEncoder();
+(function(){
+ const next = new URLSearchParams(window.location.search).get('next') || '';
+ if(/^\/u\/[A-Za-z0-9_.-]+$/.test(next)){
+  document.getElementById('authentik-link').href = '/login/authentik?next=' + encodeURIComponent(next);
+ }
+})();
 function b64(bytes){ let s=''; bytes.forEach(function(b){ s+=String.fromCharCode(b); }); return btoa(s); }
 function unb64(text){ const s=atob(text); const out=new Uint8Array(s.length); for(let i=0;i<s.length;i++) out[i]=s.charCodeAt(i); return out; }
 async function hmac(keyBytes, dataBytes){
@@ -85,7 +96,8 @@ document.getElementById('f').addEventListener('submit', async function(ev){
   const proof = await computeProof(password, ch.salt, ch.nonce, normalized);
   const vResp = await fetch('/login/verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: accountRaw, nonce: ch.nonce, proof: proof})});
   if(!vResp.ok) throw new Error('{{ i18n.upload_signin_rejected }} (' + vResp.status + ')');
-  window.location.href = '/mypage';
+  const next = new URLSearchParams(window.location.search).get('next') || '';
+  window.location.href = /^\/u\/[A-Za-z0-9_.-]+$/.test(next) ? next : '/mypage';
  } catch(err) {
   result.className = 'notice error';
   result.textContent = '{{ i18n.upload_failed }}: ' + err.message;

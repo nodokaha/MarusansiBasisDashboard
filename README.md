@@ -14,14 +14,14 @@ credential approvals, and Authentik (OIDC) sign-in.
 - My page (`/mypage`, sign-in required): account name, sign-in status, links to upload and approvals, user search by account name, and friend add/list/remove. Friends are stored on the AccountServ account.
 - Friend presence and invites: with `INVITE_WORLDS` set, the friend list shows which world each friend is in (or offline; a world whose player API cannot be reached is shown as status unknown, not offline). Create an invite link for a chosen world, addressed to a friend or open to anyone with the link; list invites you received (with the server address to copy) and invites you created, and revoke your invites. The invite link opens a public page (`/invite/<token>`) showing who invited you, the world, the server address with a copy button, the expiry, and how to join; an expired, revoked, or unknown link shows an explanation instead.
 - Notifications on my page: unread count, per-notification and mark-all-as-read buttons.
-- Profile on my page: edit your display name, bio, and avatar name, and view a friend's profile from the friend list.
+- Profile on my page: edit your display name, bio, and avatar name, choose who can see it (public, friends only, or private), copy your shareable profile link (`/u/<account>`), and view a friend's profile from the friend list. The shared page shows the display name, bio, and avatar name, with an add-friend button (sign-in returns to the profile page) and invite-link creation for signed-in visitors.
 - Blocking and reporting: block or report users from the friend list and search results, and review or undo your blocks on my page.
 - World list on my page (with `INVITE_WORLDS` set): each world's server address and current player count, with address copy and invite-link creation. A world whose player API cannot be reached shows status unknown instead of a count.
 - Events on my page: scheduled events with time, world, address, and attendees; join or leave an event, create an event for a world from `INVITE_WORLDS`, and delete events you created.
 - Equivalence credential approvals (`/approvals`): review, approve, or reject pending requests, manage Authentik account linking, and revoke issued credentials.
 - Authentik sign-in (`/login/authentik`, OIDC authorization code + PKCE) alongside password sign-in. Disabled (503) until the `AUTHENTIK_*` variables are set. Verify the Authentik connection in your own deployment before relying on it.
 - Public relay of the bridge's `/.well-known/jwks.json` and `/.well-known/basis-equivalence.json`.
-- Japanese and English interface. The first visit follows the browser language; choose a language from the selector to save the preference in that browser.
+- Japanese and English interface. The language follows the browser language automatically.
 - Player search, responsive tables, optional five-second auto-refresh, URL/delay validation, and visible request-error feedback.
 - Docker image and Docker Compose deployment support.
 
@@ -48,6 +48,7 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 - `/logout` — end the web session
 - `/mypage` — account, sign-in status, upload/approvals links, notifications, user search, friends with presence, invites, profile, blocks, world list, events (sign-in required)
 - `/invite/<token>` — public invite page: inviter, world, server address, expiry, and how to join
+- `/u/<account>` — shareable profile page, shown according to the owner's visibility setting
 - `/api/friends/presence` — friend online presence per world (sign-in required)
 - `/api/invites` — list your invites and invites for you (`GET`); create an invite (`POST`, CSRF)
 - `/api/invites/revoke` — revoke one of your invites (`POST`, CSRF)
@@ -57,7 +58,6 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 - `/api/reports` — report a user with a reason (`POST`, CSRF)
 - `/api/worlds/list` — worlds from `INVITE_WORLDS` with player counts (sign-in required)
 - `/api/events`, `/api/events/delete`, `/api/events/rsvp` — events, deletion, and join/leave (sign-in required; changes need CSRF)
-- `/lang/ja`, `/lang/en` — switch the interface language and save it in a cookie
 - `/upload` — default-library upload (sign-in required)
 - `/approvals` — equivalence credential approvals and Authentik linking (sign-in required)
 - `/login/authentik` — Authentik OIDC sign-in entry (503 until configured)

@@ -153,6 +153,19 @@ struct LocaleDict {
     profile_saved: String,
     profile_error: String,
     profile_view_button: String,
+    profile_visibility_label: String,
+    profile_visibility_public: String,
+    profile_visibility_friends: String,
+    profile_visibility_private: String,
+    profile_share_label: String,
+    profile_share_copy_button: String,
+    profile_share_copied: String,
+    profile_not_visible_title: String,
+    profile_not_visible_desc: String,
+    profile_login_to_add: String,
+    profile_already_friend: String,
+    profile_friend_added: String,
+    profile_invite_desc: String,
     blocks_title: String,
     blocks_desc: String,
     blocks_empty: String,
@@ -304,6 +317,22 @@ struct MyPageTemplate {
 }
 
 #[derive(Template)]
+#[template(path = "profile.html")]
+struct ProfileTemplate {
+    i18n: LocaleDict,
+    valid: bool,
+    account: String,
+    display_name: String,
+    bio: String,
+    avatar_name: String,
+    logged_in: bool,
+    is_self: bool,
+    is_friend: bool,
+    csrf_token: String,
+    invite_worlds: Vec<InviteWorldOption>,
+}
+
+#[derive(Template)]
 #[template(path = "invite.html")]
 struct InviteTemplate {
     i18n: LocaleDict,
@@ -423,7 +452,7 @@ async fn main() {
         .route("/login/verify", axum::routing::post(handle_login_verify))
         .route("/logout", axum::routing::post(handle_logout))
         .route("/mypage", get(handle_mypage_page))
-        .route("/lang/{code}", get(handle_lang_switch))
+        .route("/u/{account}", get(handle_public_profile_page))
         .route("/api/accounts/search", axum::routing::post(handle_account_search))
         .route("/api/friends", get(handle_friend_list))
         .route("/api/friends/add", axum::routing::post(handle_friend_add))
@@ -509,26 +538,24 @@ fn masked_uri(path_and_query: &str) -> String {
 }
 
 fn get_locale(headers: &HeaderMap) -> LocaleDict {
-    let cookie_lang = headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|cookie| {
-            cookie.split(';').find_map(|part| {
-                part.trim()
-                    .strip_prefix("basis_lang=")
-                    .map(|v| v.to_string())
-            })
-        });
     let accept_lang = headers
         .get("accept-language")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-
-    let japanese = match cookie_lang.as_deref() {
-        Some("ja") => true,
-        Some("en") => false,
-        _ => accept_lang.contains("ja"),
-    };
+    let japanese = accept_lang
+        .split(',')
+        .filter_map(|part| {
+            let tag = part.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+            if tag == "ja" || tag.starts_with("ja-") {
+                Some(true)
+            } else if tag == "en" || tag.starts_with("en-") {
+                Some(false)
+            } else {
+                None
+            }
+        })
+        .next()
+        .unwrap_or(false);
     let toml_str = if japanese {
         include_str!("../locales/ja.toml")
     } else {
@@ -934,7 +961,29 @@ async fn bridge_post(path: &str, body: serde_json::Value) -> Result<(StatusCode,
     Ok((status, value))
 }
 
-async fn handle_login_page(headers: HeaderMap) -> impl IntoResponse {
+#[derive(Deserialize)]
+struct LoginPageQuery {
+    next: Option<String>,
+}
+
+fn safe_next_path(next: Option<&str>) -> Option<String> {
+    let next = next?;
+    let account = next.strip_prefix("/u/")?;
+    if !account.is_empty()
+        && account
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        Some(next.to_string())
+    } else {
+        None
+    }
+}
+
+async fn handle_login_page(
+    headers: HeaderMap,
+    Query(query): Query<LoginPageQuery>,
+) -> impl IntoResponse {
     // Already signed in? Go straight to the upload page.
     if let Some(session_token) = session_cookie_value(&headers) {
         if let Ok((status, _)) = bridge_post(
@@ -944,7 +993,9 @@ async fn handle_login_page(headers: HeaderMap) -> impl IntoResponse {
         .await
         {
             if status.is_success() {
-                return axum::response::Redirect::to("/mypage").into_response();
+                let target = safe_next_path(query.next.as_deref())
+                    .unwrap_or_else(|| "/mypage".to_string());
+                return axum::response::Redirect::to(&target).into_response();
             }
         }
     }
@@ -1058,40 +1109,6 @@ async fn handle_logout(headers: HeaderMap) -> impl IntoResponse {
     let mut response = Json(serde_json::json!({ "ok": true })).into_response();
     if let Ok(cookie) = session_cookie_header("", 0).parse() {
         response.headers_mut().insert(axum::http::header::SET_COOKIE, cookie);
-    }
-    response
-}
-
-async fn handle_lang_switch(
-    headers: HeaderMap,
-    Path(code): Path<String>,
-) -> impl IntoResponse {
-    let code = if code == "ja" { "ja" } else { "en" };
-    let referer = headers
-        .get("referer")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            let path = v.split("://").nth(1).and_then(|rest| {
-                rest.find('/').map(|i| &rest[i..])
-            })?;
-            if path.starts_with('/') && !path.starts_with("//") {
-                Some(path.to_string())
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "/".to_string());
-    let mut response = axum::response::Redirect::to(&referer).into_response();
-    if let Ok(cookie) = format!(
-        "basis_lang={}; SameSite=Lax; Path=/; Max-Age={}",
-        code,
-        365 * 24 * 60 * 60
-    )
-    .parse()
-    {
-        response
-            .headers_mut()
-            .insert(axum::http::header::SET_COOKIE, cookie);
     }
     response
 }
@@ -1740,6 +1757,7 @@ struct ProfileUpdatePayload {
     bio: String,
     #[serde(rename = "avatarName")]
     avatar_name: String,
+    visibility: Option<String>,
     csrf: String,
 }
 
@@ -1757,6 +1775,15 @@ async fn handle_profile_update(
     let display_name = payload.display_name.trim().to_string();
     let bio = payload.bio.trim().to_string();
     let avatar_name = payload.avatar_name.trim().to_string();
+    let visibility = payload
+        .visibility
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "friends".to_string());
+    if !matches!(visibility.as_str(), "public" | "friends" | "private") {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid visibility.");
+    }
     if display_name.chars().count() > 64
         || bio.chars().count() > 1000
         || avatar_name.chars().count() > 128
@@ -1770,9 +1797,103 @@ async fn handle_profile_update(
             "displayName": display_name,
             "bio": bio,
             "avatarName": avatar_name,
+            "visibility": visibility,
         }),
     )
     .await
+}
+
+
+async fn handle_public_profile_page(
+    headers: HeaderMap,
+    Path(account): Path<String>,
+) -> impl IntoResponse {
+    let i18n = get_locale(&headers);
+    let session_token = session_cookie_value(&headers).unwrap_or_default();
+    let result = bridge_post(
+        "/internal/profile/public",
+        serde_json::json!({
+            "account": account,
+            "sessionToken": session_token,
+        }),
+    )
+    .await;
+    let invite_worlds = invite_worlds()
+        .iter()
+        .map(|world| InviteWorldOption {
+            slug: world.slug.clone(),
+            name: world.name.clone(),
+        })
+        .collect();
+    match result {
+        Ok((status, value)) if status.is_success() => {
+            let logged_in = value
+                .get("loggedIn")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let csrf_token = if logged_in {
+                csrf_token_for_session(&session_token)
+            } else {
+                String::new()
+            };
+            let template = ProfileTemplate {
+                i18n,
+                valid: true,
+                account: value
+                    .get("account")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                display_name: value
+                    .get("displayName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                bio: value
+                    .get("bio")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                avatar_name: value
+                    .get("avatarName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                logged_in,
+                is_self: value
+                    .get("isSelf")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                is_friend: value
+                    .get("isFriend")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                csrf_token,
+                invite_worlds,
+            };
+            Html(template.render().unwrap()).into_response()
+        }
+        _ => {
+            let template = ProfileTemplate {
+                i18n,
+                valid: false,
+                account: String::new(),
+                display_name: String::new(),
+                bio: String::new(),
+                avatar_name: String::new(),
+                logged_in: false,
+                is_self: false,
+                is_friend: false,
+                csrf_token: String::new(),
+                invite_worlds: Vec::new(),
+            };
+            (
+                StatusCode::NOT_FOUND,
+                Html(template.render().unwrap()),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn handle_block_list(headers: HeaderMap) -> impl IntoResponse {
@@ -2571,6 +2692,11 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
          h2 {{ font-size:1.05rem; margin:0 0 12px; }}\
          .section {{ background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; }}\
          .flex {{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }}\
+         .topbar .flex {{ flex-wrap:wrap; min-width:0; }}\
+         .topbar a, .topbar button {{ white-space:nowrap; flex:none; }}\
+         .topbar h1 {{ min-width:0; }}\
+         .topbar .flex {{ flex:1 1 auto; justify-content:flex-end; }}\
+         .flex > * {{ min-width:0; }}\
          button {{ font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }}\
          button.danger {{ background:var(--danger); }}\
          button:hover {{ filter:brightness(.92); }}\
@@ -2588,13 +2714,13 @@ async fn handle_approvals_page(headers: HeaderMap) -> impl IntoResponse {
          code {{ font-size:.88rem; overflow-wrap:anywhere; word-break:break-word; }}\
          .notice {{ padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }}\
          .notice:empty {{ display:none; }}\
-         @media(max-width:800px) {{ body{{padding:12px}}.section{{padding:15px}}.topbar{{align-items:flex-start}} }}\
+         @media(max-width:800px) {{ body{{padding:12px}}.section{{padding:15px}}.topbar{{flex-direction:column;align-items:flex-start}}.topbar .flex{{justify-content:flex-start;width:100%}} }}\
          </style></head><body><div class=\"container\">\
          <header class=\"topbar\">\
          <h1>✅ {title}</h1>\
          <div class=\"flex\"><span class=\"muted\">{account} {logged_in} {amr})</span>\
          <a href=\"/mypage\">{to_mypage}</a><a href=\"/upload\">{to_upload}</a>\
-         <a href=\"/lang/ja\">日本語</a><a href=\"/lang/en\">English</a></div></header>\
+         </div></header>\
          <section class=\"section\"><h2>{pending}</h2><ul>{rows}</ul></section>\
          <section class=\"section\"><h2>{link_title}</h2>{link_section}</section>\
          <section class=\"section\"><h2>{revoke_title}</h2>\
@@ -2779,7 +2905,7 @@ async fn handle_link_unlink(
 // ---- Authentik OIDC entry (authorization code + PKCE) ----
 
 static OIDC_PENDING: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, (String, String, std::time::Instant)>>,
+    std::sync::Mutex<std::collections::HashMap<String, (String, String, std::time::Instant, Option<String>)>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 fn base64_url(bytes: &[u8]) -> String {
@@ -2813,7 +2939,7 @@ fn authentik_redirect_uri() -> String {
     )
 }
 
-async fn handle_authentik_start() -> impl IntoResponse {
+async fn handle_authentik_start(Query(query): Query<LoginPageQuery>) -> impl IntoResponse {
     let authorize_url = env::var("AUTHENTIK_AUTHORIZE_URL").unwrap_or_default();
     let client_id = env::var("AUTHENTIK_CLIENT_ID").unwrap_or_default();
     if authorize_url.is_empty() || client_id.is_empty() {
@@ -2832,8 +2958,8 @@ async fn handle_authentik_start() -> impl IntoResponse {
     };
     if let Ok(mut map) = OIDC_PENDING.lock() {
         let now = std::time::Instant::now();
-        map.retain(|_, (_, _, issued)| now.duration_since(*issued).as_secs() < 600);
-        map.insert(state.clone(), (verifier, nonce.clone(), now));
+        map.retain(|_, (_, _, issued, _)| now.duration_since(*issued).as_secs() < 600);
+        map.insert(state.clone(), (verifier, nonce.clone(), now, safe_next_path(query.next.as_deref())));
     }
     let url = format!(
         "{}?response_type=code&client_id={}&redirect_uri={}&scope=openid&state={}&nonce={}&code_challenge={}&code_challenge_method=S256",
@@ -2873,16 +2999,16 @@ async fn handle_authentik_callback(
         (Some(c), Some(s)) => (c, s),
         _ => return json_error(StatusCode::BAD_REQUEST, "Missing code or state.").into_response(),
     };
-    let (verifier, nonce) = {
+    let (verifier, nonce, next_path) = {
         let mut map = match OIDC_PENDING.lock() {
             Ok(m) => m,
             Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "State error.").into_response(),
         };
         match map.remove(&state) {
-            Some((verifier, nonce, issued))
+            Some((verifier, nonce, issued, next_path))
                 if issued.elapsed().as_secs() < 600 =>
             {
-                (verifier, nonce)
+                (verifier, nonce, next_path)
             }
             _ => return json_error(StatusCode::BAD_REQUEST, "Unknown or expired state.").into_response(),
         }
@@ -2955,8 +3081,12 @@ async fn handle_authentik_callback(
                         (random_hex_token(), std::time::Instant::now()),
                     );
                 }
+                let target = next_path
+                    .as_deref()
+                    .unwrap_or("/approvals")
+                    .to_string();
                 let mut response =
-                    axum::response::Redirect::to("/approvals").into_response();
+                    axum::response::Redirect::to(&target).into_response();
                 if let Ok(cookie) = session_cookie_header(&session_token, max_age).parse() {
                     response
                         .headers_mut()
@@ -3020,6 +3150,27 @@ async fn handle_well_known_metadata() -> impl IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locale_follows_accept_language() {
+        let mut headers = HeaderMap::new();
+        headers.insert("accept-language", "ja,en;q=0.8".parse().unwrap());
+        assert!(get_locale(&headers).status_label.contains("ステータス"));
+        let mut headers = HeaderMap::new();
+        headers.insert("accept-language", "en-US,en;q=0.9,ja;q=0.8".parse().unwrap());
+        assert!(get_locale(&headers).status_label.contains("Status"));
+        let headers = HeaderMap::new();
+        assert!(get_locale(&headers).status_label.contains("Status"));
+    }
+
+    #[test]
+    fn safe_next_path_only_allows_profile_pages() {
+        assert_eq!(safe_next_path(Some("/u/alice_01")).as_deref(), Some("/u/alice_01"));
+        assert_eq!(safe_next_path(Some("https://example.com")), None);
+        assert_eq!(safe_next_path(Some("//example.com")), None);
+        assert_eq!(safe_next_path(Some("/mypage")), None);
+        assert_eq!(safe_next_path(None), None);
+    }
 
     #[test]
     fn invite_worlds_unset_or_invalid_is_empty() {

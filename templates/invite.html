@@ -14,6 +14,11 @@
         h2 { font-size:1.05rem; margin:0 0 8px; }
         .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; }
         .flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+        .topbar .flex { flex-wrap:wrap; min-width:0; }
+        .topbar a, .topbar button { white-space:nowrap; flex:none; }
+        .topbar h1 { min-width:0; }
+        .topbar .flex { flex:1 1 auto; justify-content:flex-end; }
+        .flex > * { min-width:0; }
         button { font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
         button:hover { filter:brightness(.92); }
         button:focus-visible, a:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
@@ -23,14 +28,14 @@
         .address { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:1.05rem; overflow-wrap:anywhere; word-break:break-word; }
         .notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
         .notice:empty { display:none; }
-        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
+        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{flex-direction:column;align-items:flex-start}.topbar .flex{justify-content:flex-start;width:100%} }
     </style>
 </head>
 <body>
 <div class="container">
     <header class="topbar">
         <h1>✉️ {{ i18n.invite_page_title }}</h1>
-        <div class="flex"><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
+        <div class="flex"><a href="/">Monitor</a></div>
     </header>
     {% if valid %}
     <section class="section">
