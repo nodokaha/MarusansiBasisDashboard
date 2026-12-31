@@ -14,7 +14,23 @@
         .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; }
         .flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
         button { font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+        button.secondary { background:#e2e8f0; color:var(--text); }
+        button.danger { background:#dc2626; color:white; }
         button:hover { filter:brightness(.92); }
+        select { font:inherit; border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; flex:1; min-width:0; }
+        select:focus { outline:2px solid #93c5fd; outline-offset:2px; }
+        .presence { font-size:.88rem; }
+        .presence.online { color:#15803d; }
+        .presence.offline { color:var(--muted); }
+        .presence.unknown { color:#b45309; }
+        .friend-main { display:flex; flex-direction:column; gap:2px; min-width:0; }
+        .invite-main { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
+        code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; word-break:break-word; }
+        textarea { font:inherit; border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; width:100%; min-height:72px; resize:vertical; }
+        textarea:focus { outline:2px solid #93c5fd; outline-offset:2px; }
+        .field { margin-bottom:12px; display:flex; flex-direction:column; gap:5px; }
+        .unread { font-weight:700; }
+        .badge { display:inline-block; min-width:1.6em; text-align:center; padding:1px 7px; border-radius:999px; background:#dc2626; color:white; font-size:.82rem; font-weight:700; }
         button:focus-visible, a:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
         .muted { color:var(--muted); font-size:.88rem; }
         .row { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
@@ -26,7 +42,7 @@
         input { font:inherit; border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; flex:1; min-width:0; }
         input:focus { outline:2px solid #93c5fd; outline-offset:2px; }
         ul { list-style:none; margin:10px 0 0; padding:0; }
-        li { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); }
+        li { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:10px 0; border-bottom:1px solid var(--line); }
         li:last-child { border-bottom:0; }
         h2 { font-size:1.05rem; margin:18px 0 0; }
         @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
@@ -36,7 +52,7 @@
 <div class="container">
     <header class="topbar">
         <h1>👤 {{ i18n.mypage_title }}</h1>
-        <div class="flex"><span class="muted">{{ i18n.logged_in_as }} {{ account }}</span><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
+        <div class="flex"><span class="muted" id="my-account" data-account="{{ account }}">{{ i18n.logged_in_as }} {{ account }}</span><button type="button" id="logout">{{ i18n.logout_button }}</button><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
     </header>
     <section class="section">
         <p class="muted">{{ i18n.mypage_desc }}</p>
@@ -46,6 +62,16 @@
     <section class="section">
         <a class="navlink" href="/upload"><strong>📚 {{ i18n.mypage_upload_link }}</strong><span class="muted">{{ i18n.mypage_upload_desc }}</span></a>
         <a class="navlink" href="/approvals"><strong>✅ {{ i18n.approvals_link }}</strong><span class="muted">{{ i18n.approvals_desc }}</span></a>
+    </section>
+    <section class="section">
+        <h1 style="font-size:1.2rem">🔔 {{ i18n.notifications_title }} <span class="badge" id="notification-unread" title="{{ i18n.notifications_unread_label }}" style="display:none"></span></h1>
+        <p class="muted">{{ i18n.notifications_desc }}</p>
+        <ul id="notification-list"></ul>
+        <p class="muted" id="notification-empty">{{ i18n.notifications_empty }}</p>
+        <div class="flex" style="margin-top:10px">
+            <button type="button" class="secondary" id="notification-read-all">{{ i18n.notifications_read_all_button }}</button>
+        </div>
+        <div class="muted" id="notification-result"></div>
     </section>
     <section class="section">
         <h1 style="font-size:1.2rem">🤝 {{ i18n.friends_title }}</h1>
@@ -62,6 +88,103 @@
         <ul id="friend-list"></ul>
         <p class="muted" id="friend-empty">{{ i18n.friends_empty }}</p>
         <div class="muted" id="friend-result"></div>
+        <div id="friend-profile"></div>
+    </section>
+    {% if !invite_worlds.is_empty() %}
+    <section class="section">
+        <h1 style="font-size:1.2rem">✉️ {{ i18n.invite_title }}</h1>
+        <p class="muted">{{ i18n.invite_desc }}</p>
+        <label class="muted" for="invite-world">{{ i18n.invite_world_label }}</label>
+        <div class="flex" style="margin-top:6px">
+            <select id="invite-world">
+                {% for world in invite_worlds %}
+                <option value="{{ world.slug }}">{{ world.name }}</option>
+                {% endfor %}
+            </select>
+            <button type="button" id="invite-link-button">{{ i18n.invite_link_button }}</button>
+        </div>
+        <div id="invite-created" style="display:none; margin-top:14px">
+            <label class="muted" for="invite-created-url">{{ i18n.invite_created_label }}</label>
+            <div class="flex" style="margin-top:6px">
+                <input id="invite-created-url" readonly>
+                <button type="button" class="secondary" id="invite-copy-button">{{ i18n.invite_copy_button }}</button>
+            </div>
+        </div>
+        <h2>{{ i18n.invite_incoming_label }}</h2>
+        <ul id="invite-incoming-list"></ul>
+        <p class="muted" id="invite-incoming-empty">{{ i18n.invite_incoming_empty }}</p>
+        <h2>{{ i18n.invite_mine_label }}</h2>
+        <ul id="invite-mine-list"></ul>
+        <p class="muted" id="invite-mine-empty">{{ i18n.invite_mine_empty }}</p>
+        <div class="muted" id="invite-result"></div>
+    </section>
+    {% endif %}
+    <section class="section">
+        <h1 style="font-size:1.2rem">🪪 {{ i18n.profile_title }}</h1>
+        <p class="muted">{{ i18n.profile_desc }}</p>
+        <form id="profile-form">
+            <div class="field">
+                <label class="muted" for="profile-display-name">{{ i18n.profile_display_name_label }}</label>
+                <input id="profile-display-name" maxlength="64" autocomplete="off">
+            </div>
+            <div class="field">
+                <label class="muted" for="profile-bio">{{ i18n.profile_bio_label }}</label>
+                <textarea id="profile-bio" maxlength="1000"></textarea>
+            </div>
+            <div class="field">
+                <label class="muted" for="profile-avatar-name">{{ i18n.profile_avatar_label }}</label>
+                <input id="profile-avatar-name" maxlength="128" autocomplete="off">
+            </div>
+            <button type="submit">{{ i18n.profile_save_button }}</button>
+        </form>
+        <div class="muted" id="profile-result"></div>
+    </section>
+    <section class="section">
+        <h1 style="font-size:1.2rem">🚫 {{ i18n.blocks_title }}</h1>
+        <p class="muted">{{ i18n.blocks_desc }}</p>
+        <ul id="block-list"></ul>
+        <p class="muted" id="block-empty">{{ i18n.blocks_empty }}</p>
+        <div class="muted" id="block-result"></div>
+    </section>
+    {% if !invite_worlds.is_empty() %}
+    <section class="section">
+        <h1 style="font-size:1.2rem">🌐 {{ i18n.worlds_title }}</h1>
+        <p class="muted">{{ i18n.worlds_desc }}</p>
+        <ul id="world-list"></ul>
+        <div class="muted" id="world-result"></div>
+    </section>
+    {% endif %}
+    <section class="section">
+        <h1 style="font-size:1.2rem">📅 {{ i18n.events_title }}</h1>
+        <p class="muted">{{ i18n.events_desc }}</p>
+        <ul id="event-list"></ul>
+        <p class="muted" id="event-empty">{{ i18n.events_empty }}</p>
+        {% if !invite_worlds.is_empty() %}
+        <form id="event-form" style="margin-top:16px">
+            <div class="field">
+                <label class="muted" for="event-title">{{ i18n.events_title_label }}</label>
+                <input id="event-title" maxlength="120" required autocomplete="off">
+            </div>
+            <div class="field">
+                <label class="muted" for="event-description">{{ i18n.events_description_label }}</label>
+                <textarea id="event-description" maxlength="2000"></textarea>
+            </div>
+            <div class="field">
+                <label class="muted" for="event-world">{{ i18n.invite_world_label }}</label>
+                <select id="event-world">
+                    {% for world in invite_worlds %}
+                    <option value="{{ world.slug }}">{{ world.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="field">
+                <label class="muted" for="event-starts">{{ i18n.events_starts_label }}</label>
+                <input id="event-starts" type="datetime-local" required>
+            </div>
+            <button type="submit">{{ i18n.events_create_button }}</button>
+        </form>
+        {% endif %}
+        <div class="muted" id="event-result"></div>
     </section>
 </div>
 <script>
@@ -75,26 +198,184 @@ const friendList = document.getElementById('friend-list');
 const friendEmpty = document.getElementById('friend-empty');
 const searchResults = document.getElementById('search-results');
 const friendResult = document.getElementById('friend-result');
+const inviteWorldSelect = document.getElementById('invite-world');
+const invitesEnabled = !!inviteWorldSelect;
+const inviteResult = document.getElementById('invite-result');
+let currentFriends = [];
+let presenceByAccount = {};
+function presenceElement(name){
+ const span = document.createElement('span');
+ const presence = presenceByAccount[name];
+ if(presence && presence.online){
+  span.className = 'presence online';
+  span.textContent = '● ' + (presence.worldName || '{{ i18n.presence_online }}');
+ } else if(presence && !presence.unknown){
+  span.className = 'presence offline';
+  span.textContent = '○ {{ i18n.presence_offline }}';
+ } else {
+  span.className = 'presence unknown';
+  span.textContent = '● {{ i18n.presence_unknown }}';
+ }
+ return span;
+}
 function renderFriends(friends){
+ currentFriends = friends;
  friendList.innerHTML = '';
  friendEmpty.style.display = friends.length ? 'none' : 'block';
  friends.forEach(function(name){
   const li = document.createElement('li');
+  const main = document.createElement('div'); main.className = 'friend-main';
   const span = document.createElement('span'); span.textContent = name;
-  const button = document.createElement('button'); button.type = 'button'; button.textContent = '{{ i18n.friends_remove_button }}';
+  main.appendChild(span);
+  if(invitesEnabled) main.appendChild(presenceElement(name));
+  const actions = document.createElement('div'); actions.className = 'flex';
+  if(invitesEnabled){
+   const inviteButton = document.createElement('button'); inviteButton.type = 'button'; inviteButton.textContent = '{{ i18n.invite_friend_button }}';
+   inviteButton.addEventListener('click', function(){ createInvite(name); });
+   actions.appendChild(inviteButton);
+  }
+  const profileButton = document.createElement('button'); profileButton.type = 'button'; profileButton.className = 'secondary'; profileButton.textContent = '{{ i18n.profile_view_button }}';
+  profileButton.addEventListener('click', function(){ showProfile(name); });
+  actions.appendChild(profileButton);
+  const blockButton = document.createElement('button'); blockButton.type = 'button'; blockButton.className = 'secondary'; blockButton.textContent = '{{ i18n.block_button }}';
+  blockButton.addEventListener('click', function(){ blockAccount(name); });
+  actions.appendChild(blockButton);
+  const reportButton = document.createElement('button'); reportButton.type = 'button'; reportButton.className = 'secondary'; reportButton.textContent = '{{ i18n.report_button }}';
+  reportButton.addEventListener('click', function(){ reportAccount(name); });
+  actions.appendChild(reportButton);
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary'; button.textContent = '{{ i18n.friends_remove_button }}';
   button.addEventListener('click', function(){ changeFriend('/api/friends/remove', name); });
-  li.append(span, button); friendList.appendChild(li);
+  actions.appendChild(button);
+  li.append(main, actions); friendList.appendChild(li);
  });
+}
+async function loadPresence(){
+ if(!invitesEnabled) return;
+ try {
+  const r = await fetch('/api/friends/presence');
+  if(!r.ok) throw new Error('HTTP ' + r.status);
+  const data = await r.json();
+  presenceByAccount = {};
+  (data.friends || []).forEach(function(friend){ presenceByAccount[friend.account] = friend; });
+ } catch(err) {
+  presenceByAccount = {};
+ }
+ renderFriends(currentFriends);
 }
 async function loadFriends(){
  const r = await fetch('/api/friends');
- if(r.ok){ const data = await r.json(); renderFriends(data.friends || []); }
+ if(r.ok){ const data = await r.json(); renderFriends(data.friends || []); loadPresence(); }
 }
 async function changeFriend(path, account){
  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({account: account, csrf: CSRF_TOKEN})});
  const data = await r.json().catch(function(){ return {}; });
- if(r.ok){ renderFriends(data.friends || []); friendResult.textContent = ''; }
+ if(r.ok){ renderFriends(data.friends || []); friendResult.textContent = ''; loadPresence(); }
  else friendResult.textContent = data.error || ('HTTP ' + r.status);
+}
+function formatExpires(value){
+ if(!value) return '';
+ const date = new Date(value);
+ return isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+async function copyText(text){
+ try {
+  await navigator.clipboard.writeText(text);
+  inviteResult.textContent = '{{ i18n.invite_copied }}';
+  return true;
+ } catch(err) {
+  inviteResult.textContent = '{{ i18n.invite_copy_failed }}';
+  return false;
+ }
+}
+function inviteMainElement(title, lines){
+ const main = document.createElement('div'); main.className = 'invite-main';
+ const strong = document.createElement('strong'); strong.textContent = title;
+ main.appendChild(strong);
+ lines.forEach(function(line){
+  if(!line) return;
+  const span = document.createElement('span'); span.className = 'muted'; span.textContent = line;
+  main.appendChild(span);
+ });
+ return main;
+}
+function renderInvites(data){
+ const incoming = data.incoming || [];
+ const mine = data.mine || [];
+ const incomingList = document.getElementById('invite-incoming-list');
+ const mineList = document.getElementById('invite-mine-list');
+ document.getElementById('invite-incoming-empty').style.display = incoming.length ? 'none' : 'block';
+ document.getElementById('invite-mine-empty').style.display = mine.length ? 'none' : 'block';
+ incomingList.innerHTML = '';
+ incoming.forEach(function(invite){
+  const li = document.createElement('li');
+  const main = inviteMainElement(invite.worldName || invite.worldSlug || '', [
+   '{{ i18n.invite_from_label }}: ' + (invite.fromAccount || ''),
+   '{{ i18n.invite_address_label }}: ' + (invite.address || ''),
+   invite.expiresUtc ? '{{ i18n.invite_expires_label }}: ' + formatExpires(invite.expiresUtc) : ''
+  ]);
+  const actions = document.createElement('div'); actions.className = 'flex';
+  if(invite.address){
+   const copyButton = document.createElement('button'); copyButton.type = 'button'; copyButton.className = 'secondary'; copyButton.textContent = '{{ i18n.invite_copy_button }}';
+   copyButton.addEventListener('click', function(){ copyText(invite.address); });
+   actions.appendChild(copyButton);
+  }
+  li.append(main, actions); incomingList.appendChild(li);
+ });
+ mineList.innerHTML = '';
+ mine.forEach(function(invite){
+  const li = document.createElement('li');
+  const main = inviteMainElement(invite.worldName || invite.worldSlug || '', [
+   invite.targetAccount ? '{{ i18n.invite_target_label }}: ' + invite.targetAccount : '{{ i18n.invite_link_only }}',
+   invite.address ? '{{ i18n.invite_address_label }}: ' + invite.address : '',
+   invite.expiresUtc ? '{{ i18n.invite_expires_label }}: ' + formatExpires(invite.expiresUtc) : ''
+  ]);
+  const actions = document.createElement('div'); actions.className = 'flex';
+  const url = invite.url || (invite.token ? window.location.origin + '/invite/' + encodeURIComponent(invite.token) : '');
+  if(url){
+   const copyButton = document.createElement('button'); copyButton.type = 'button'; copyButton.className = 'secondary'; copyButton.textContent = '{{ i18n.invite_copy_button }}';
+   copyButton.addEventListener('click', function(){ copyText(url); });
+   actions.appendChild(copyButton);
+  }
+  const revokeButton = document.createElement('button'); revokeButton.type = 'button'; revokeButton.className = 'danger'; revokeButton.textContent = '{{ i18n.invite_revoke_button }}';
+  revokeButton.addEventListener('click', function(){ revokeInvite(invite.id); });
+  actions.appendChild(revokeButton);
+  li.append(main, actions); mineList.appendChild(li);
+ });
+}
+async function loadInvites(){
+ if(!invitesEnabled) return;
+ const r = await fetch('/api/invites');
+ if(r.ok){ renderInvites(await r.json()); }
+ else inviteResult.textContent = '{{ i18n.invite_error }} (HTTP ' + r.status + ')';
+}
+async function createInvite(targetAccount, worldSlug){
+ if(!invitesEnabled) return;
+ if(worldSlug) inviteWorldSelect.value = worldSlug;
+ const body = {worldSlug: worldSlug || inviteWorldSelect.value, csrf: CSRF_TOKEN};
+ if(targetAccount) body.targetAccount = targetAccount;
+ const r = await fetch('/api/invites', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+ const data = await r.json().catch(function(){ return {}; });
+ if(r.ok && data.url){
+  document.getElementById('invite-created').style.display = 'block';
+  document.getElementById('invite-created-url').value = data.url;
+  inviteResult.textContent = '';
+  copyText(data.url);
+  loadInvites();
+ } else {
+  inviteResult.textContent = data.error || ('{{ i18n.invite_error }} (HTTP ' + r.status + ')');
+ }
+}
+async function revokeInvite(id){
+ const r = await fetch('/api/invites/revoke', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id: id, csrf: CSRF_TOKEN})});
+ const data = await r.json().catch(function(){ return {}; });
+ if(r.ok){ inviteResult.textContent = ''; loadInvites(); }
+ else inviteResult.textContent = data.error || ('{{ i18n.invite_error }} (HTTP ' + r.status + ')');
+}
+if(invitesEnabled){
+ document.getElementById('invite-link-button').addEventListener('click', function(){ createInvite(null); });
+ document.getElementById('invite-copy-button').addEventListener('click', function(){
+  copyText(document.getElementById('invite-created-url').value);
+ });
 }
 document.getElementById('search-form').addEventListener('submit', async function(ev){
  ev.preventDefault();
@@ -109,12 +390,267 @@ document.getElementById('search-form').addEventListener('submit', async function
  accounts.forEach(function(name){
   const li = document.createElement('li');
   const span = document.createElement('span'); span.textContent = name;
+  const actions = document.createElement('div'); actions.className = 'flex';
   const button = document.createElement('button'); button.type = 'button'; button.textContent = '{{ i18n.friends_add_button }}';
   button.addEventListener('click', function(){ changeFriend('/api/friends/add', name); });
-  li.append(span, button); searchResults.appendChild(li);
+  actions.appendChild(button);
+  const blockButton = document.createElement('button'); blockButton.type = 'button'; blockButton.className = 'secondary'; blockButton.textContent = '{{ i18n.block_button }}';
+  blockButton.addEventListener('click', function(){ blockAccount(name); });
+  actions.appendChild(blockButton);
+  const reportButton = document.createElement('button'); reportButton.type = 'button'; reportButton.className = 'secondary'; reportButton.textContent = '{{ i18n.report_button }}';
+  reportButton.addEventListener('click', function(){ reportAccount(name); });
+  actions.appendChild(reportButton);
+  li.append(span, actions); searchResults.appendChild(li);
  });
 });
+const MY_ACCOUNT = document.getElementById('my-account').dataset.account || '';
+async function postJson(path, body){
+ body.csrf = CSRF_TOKEN;
+ const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+ const data = await r.json().catch(function(){ return {}; });
+ return {ok: r.ok, status: r.status, data: data};
+}
+function renderNotifications(data){
+ const notifications = data.notifications || [];
+ const unread = typeof data.unread === 'number' ? data.unread : notifications.filter(function(n){ return !n.read; }).length;
+ const badge = document.getElementById('notification-unread');
+ badge.style.display = unread ? 'inline-block' : 'none';
+ badge.textContent = unread;
+ const list = document.getElementById('notification-list');
+ document.getElementById('notification-empty').style.display = notifications.length ? 'none' : 'block';
+ list.innerHTML = '';
+ notifications.forEach(function(notification){
+  const li = document.createElement('li');
+  const main = document.createElement('div'); main.className = 'invite-main';
+  const text = document.createElement('span');
+  if(!notification.read) text.className = 'unread';
+  text.textContent = notification.text || notification.kind || '';
+  main.appendChild(text);
+  const meta = [];
+  if(notification.fromAccount) meta.push(notification.fromAccount);
+  if(notification.createdUtc) meta.push(formatExpires(notification.createdUtc));
+  if(meta.length){
+   const span = document.createElement('span'); span.className = 'muted'; span.textContent = meta.join(' · ');
+   main.appendChild(span);
+  }
+  li.appendChild(main);
+  if(!notification.read){
+   const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary'; button.textContent = '{{ i18n.notifications_read_button }}';
+   button.addEventListener('click', function(){ readNotifications(notification.id); });
+   li.appendChild(button);
+  }
+  list.appendChild(li);
+ });
+}
+async function loadNotifications(){
+ const result = document.getElementById('notification-result');
+ const r = await fetch('/api/notifications');
+ if(r.ok){ renderNotifications(await r.json()); result.textContent = ''; }
+ else result.textContent = '{{ i18n.notifications_error }} (HTTP ' + r.status + ')';
+}
+async function readNotifications(id){
+ const body = {};
+ if(id !== undefined && id !== null) body.id = id;
+ const res = await postJson('/api/notifications/read', body);
+ if(res.ok) loadNotifications();
+ else document.getElementById('notification-result').textContent = res.data.error || ('{{ i18n.notifications_error }} (HTTP ' + res.status + ')');
+}
+document.getElementById('notification-read-all').addEventListener('click', function(){ readNotifications(null); });
+function fillProfileForm(profile){
+ document.getElementById('profile-display-name').value = profile.displayName || '';
+ document.getElementById('profile-bio').value = profile.bio || '';
+ document.getElementById('profile-avatar-name').value = profile.avatarName || '';
+}
+async function loadProfile(){
+ const result = document.getElementById('profile-result');
+ const r = await fetch('/api/profile');
+ if(r.ok){ fillProfileForm(await r.json()); }
+ else result.textContent = '{{ i18n.profile_error }} (HTTP ' + r.status + ')';
+}
+document.getElementById('profile-form').addEventListener('submit', async function(ev){
+ ev.preventDefault();
+ const result = document.getElementById('profile-result');
+ const res = await postJson('/api/profile', {
+  displayName: document.getElementById('profile-display-name').value,
+  bio: document.getElementById('profile-bio').value,
+  avatarName: document.getElementById('profile-avatar-name').value
+ });
+ if(res.ok){
+  if(res.data.profile) fillProfileForm(res.data.profile);
+  result.textContent = '{{ i18n.profile_saved }}';
+ } else {
+  result.textContent = res.data.error || ('{{ i18n.profile_error }} (HTTP ' + res.status + ')');
+ }
+});
+async function showProfile(account){
+ const area = document.getElementById('friend-profile');
+ area.innerHTML = '';
+ const r = await fetch('/api/profile?account=' + encodeURIComponent(account));
+ const data = await r.json().catch(function(){ return {}; });
+ if(!r.ok){
+  const p = document.createElement('p'); p.className = 'muted';
+  p.textContent = data.error || ('{{ i18n.profile_error }} (HTTP ' + r.status + ')');
+  area.appendChild(p);
+  return;
+ }
+ const heading = document.createElement('h2');
+ heading.textContent = data.displayName ? data.displayName + ' (' + (data.account || account) + ')' : (data.account || account);
+ area.appendChild(heading);
+ if(data.bio){
+  const p = document.createElement('p'); p.textContent = data.bio;
+  area.appendChild(p);
+ }
+ if(data.avatarName){
+  const p = document.createElement('p'); p.className = 'muted';
+  p.textContent = '{{ i18n.profile_avatar_label }}: ' + data.avatarName;
+  area.appendChild(p);
+ }
+}
+function renderBlocks(blocks){
+ const list = document.getElementById('block-list');
+ document.getElementById('block-empty').style.display = blocks.length ? 'none' : 'block';
+ list.innerHTML = '';
+ blocks.forEach(function(entry){
+  const name = typeof entry === 'string' ? entry : (entry.account || '');
+  if(!name) return;
+  const li = document.createElement('li');
+  const span = document.createElement('span'); span.textContent = name;
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary'; button.textContent = '{{ i18n.unblock_button }}';
+  button.addEventListener('click', function(){ unblockAccount(name); });
+  li.append(span, button); list.appendChild(li);
+ });
+}
+async function loadBlocks(){
+ const r = await fetch('/api/blocks');
+ if(r.ok){ const data = await r.json(); renderBlocks(data.blocks || []); }
+ else document.getElementById('block-result').textContent = '{{ i18n.moderation_error }} (HTTP ' + r.status + ')';
+}
+async function blockAccount(account){
+ const res = await postJson('/api/blocks/add', {account: account});
+ if(res.ok){
+  friendResult.textContent = '';
+  if(res.data.blocks) renderBlocks(res.data.blocks); else loadBlocks();
+  loadFriends();
+ } else {
+  friendResult.textContent = res.data.error || ('{{ i18n.moderation_error }} (HTTP ' + res.status + ')');
+ }
+}
+async function unblockAccount(account){
+ const res = await postJson('/api/blocks/remove', {account: account});
+ if(res.ok){
+  document.getElementById('block-result').textContent = '';
+  if(res.data.blocks) renderBlocks(res.data.blocks); else loadBlocks();
+ } else {
+  document.getElementById('block-result').textContent = res.data.error || ('{{ i18n.moderation_error }} (HTTP ' + res.status + ')');
+ }
+}
+async function reportAccount(account){
+ const reason = window.prompt('{{ i18n.report_prompt }}');
+ if(reason === null || !reason.trim()) return;
+ const res = await postJson('/api/reports', {account: account, reason: reason.trim()});
+ if(res.ok) friendResult.textContent = '{{ i18n.report_done }}';
+ else friendResult.textContent = res.data.error || ('{{ i18n.moderation_error }} (HTTP ' + res.status + ')');
+}
+function renderWorlds(worlds){
+ const list = document.getElementById('world-list');
+ list.innerHTML = '';
+ worlds.forEach(function(world){
+  const li = document.createElement('li');
+  const main = inviteMainElement(world.name || world.slug || '', [
+   world.unknown ? '{{ i18n.presence_unknown }}' : (world.players + ' {{ i18n.worlds_players_suffix }}'),
+   '{{ i18n.invite_address_label }}: ' + (world.address || '')
+  ]);
+  const actions = document.createElement('div'); actions.className = 'flex';
+  if(world.address){
+   const copyButton = document.createElement('button'); copyButton.type = 'button'; copyButton.className = 'secondary'; copyButton.textContent = '{{ i18n.invite_copy_button }}';
+   copyButton.addEventListener('click', function(){ copyText(world.address); });
+   actions.appendChild(copyButton);
+  }
+  const inviteButton = document.createElement('button'); inviteButton.type = 'button'; inviteButton.textContent = '{{ i18n.invite_link_button }}';
+  inviteButton.addEventListener('click', function(){ createInvite(null, world.slug); });
+  actions.appendChild(inviteButton);
+  li.append(main, actions); list.appendChild(li);
+ });
+}
+async function loadWorlds(){
+ if(!invitesEnabled) return;
+ const r = await fetch('/api/worlds/list');
+ if(r.ok){ const data = await r.json(); renderWorlds(data.worlds || []); }
+ else document.getElementById('world-result').textContent = '{{ i18n.worlds_error }} (HTTP ' + r.status + ')';
+}
+function attendeeName(entry){
+ return typeof entry === 'string' ? entry : (entry.account || '');
+}
+function renderEvents(events){
+ const list = document.getElementById('event-list');
+ document.getElementById('event-empty').style.display = events.length ? 'none' : 'block';
+ list.innerHTML = '';
+ events.forEach(function(event){
+  const attendees = (event.attendees || []).map(attendeeName).filter(function(name){ return name; });
+  const li = document.createElement('li');
+  const main = inviteMainElement(event.title || '', [
+   event.startsUtc ? formatExpires(event.startsUtc) : '',
+   (event.worldName || event.worldSlug || '') + (event.address ? ' · ' + event.address : ''),
+   event.description || '',
+   event.createdBy ? '{{ i18n.events_created_by_label }}: ' + event.createdBy : '',
+   '{{ i18n.events_attendees_label }}: ' + (attendees.length ? attendees.join(', ') : '0')
+  ]);
+  const actions = document.createElement('div'); actions.className = 'flex';
+  const joined = attendees.indexOf(MY_ACCOUNT) !== -1;
+  const rsvpButton = document.createElement('button'); rsvpButton.type = 'button'; rsvpButton.className = joined ? 'secondary' : '';
+  rsvpButton.textContent = joined ? '{{ i18n.events_leave_button }}' : '{{ i18n.events_join_button }}';
+  rsvpButton.addEventListener('click', function(){ rsvpEvent(event.id, !joined); });
+  actions.appendChild(rsvpButton);
+  if(event.createdBy && event.createdBy === MY_ACCOUNT){
+   const deleteButton = document.createElement('button'); deleteButton.type = 'button'; deleteButton.className = 'danger'; deleteButton.textContent = '{{ i18n.events_delete_button }}';
+   deleteButton.addEventListener('click', function(){ deleteEvent(event.id); });
+   actions.appendChild(deleteButton);
+  }
+  li.append(main, actions); list.appendChild(li);
+ });
+}
+async function loadEvents(){
+ const r = await fetch('/api/events');
+ if(r.ok){ const data = await r.json(); renderEvents(data.events || []); }
+ else document.getElementById('event-result').textContent = '{{ i18n.events_error }} (HTTP ' + r.status + ')';
+}
+async function rsvpEvent(id, join){
+ const res = await postJson('/api/events/rsvp', {id: id, join: join});
+ if(res.ok){ document.getElementById('event-result').textContent = ''; loadEvents(); }
+ else document.getElementById('event-result').textContent = res.data.error || ('{{ i18n.events_error }} (HTTP ' + res.status + ')');
+}
+async function deleteEvent(id){
+ const res = await postJson('/api/events/delete', {id: id});
+ if(res.ok){ document.getElementById('event-result').textContent = ''; loadEvents(); }
+ else document.getElementById('event-result').textContent = res.data.error || ('{{ i18n.events_error }} (HTTP ' + res.status + ')');
+}
+const eventForm = document.getElementById('event-form');
+if(eventForm){
+ eventForm.addEventListener('submit', async function(ev){
+  ev.preventDefault();
+  const starts = new Date(document.getElementById('event-starts').value);
+  const res = await postJson('/api/events', {
+   title: document.getElementById('event-title').value,
+   description: document.getElementById('event-description').value,
+   worldSlug: document.getElementById('event-world').value,
+   startsUtc: isNaN(starts.getTime()) ? '' : starts.toISOString()
+  });
+  if(res.ok){
+   document.getElementById('event-result').textContent = '';
+   eventForm.reset();
+   loadEvents();
+  } else {
+   document.getElementById('event-result').textContent = res.data.error || ('{{ i18n.events_error }} (HTTP ' + res.status + ')');
+  }
+ });
+}
 loadFriends();
+loadInvites();
+loadNotifications();
+loadProfile();
+loadBlocks();
+loadWorlds();
+loadEvents();
 </script>
 </body>
 </html>

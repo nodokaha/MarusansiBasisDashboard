@@ -1,9 +1,10 @@
 # MarusansiBasisDashboard
 
 A lightweight Rust/Axum dashboard for monitoring and managing a Basis Server,
-with an AccountServ web face: sign-in, my page, user search and friends,
-default-library upload, equivalence credential approvals, and Authentik
-(OIDC) sign-in.
+with an AccountServ web face: sign-in, my page, user search and friends with
+online presence, world invites, notifications, profiles, blocking and
+reporting, world list and events, default-library upload, equivalence
+credential approvals, and Authentik (OIDC) sign-in.
 
 ## Features
 
@@ -11,6 +12,12 @@ default-library upload, equivalence credential approvals, and Authentik
 - Admin panel for connected-player lookup, direct announcements, world loading/unloading, synchronized world switching, and broadcast announcements. **See the security note below: `/admin` has no visitor authentication.**
 - AccountServ sign-in (`/login`) separated from upload (`/upload`): sign in once with an AccountServ account, then upload `.bee` bundles (avatar / world / prop) into the server's default library. The password never leaves the browser; it computes the AccountServ proof with WebCrypto. The session lasts 12 hours (bridge-side, HttpOnly cookie).
 - My page (`/mypage`, sign-in required): account name, sign-in status, links to upload and approvals, user search by account name, and friend add/list/remove. Friends are stored on the AccountServ account.
+- Friend presence and invites: with `INVITE_WORLDS` set, the friend list shows which world each friend is in (or offline; a world whose player API cannot be reached is shown as status unknown, not offline). Create an invite link for a chosen world, addressed to a friend or open to anyone with the link; list invites you received (with the server address to copy) and invites you created, and revoke your invites. The invite link opens a public page (`/invite/<token>`) showing who invited you, the world, the server address with a copy button, the expiry, and how to join; an expired, revoked, or unknown link shows an explanation instead.
+- Notifications on my page: unread count, per-notification and mark-all-as-read buttons.
+- Profile on my page: edit your display name, bio, and avatar name, and view a friend's profile from the friend list.
+- Blocking and reporting: block or report users from the friend list and search results, and review or undo your blocks on my page.
+- World list on my page (with `INVITE_WORLDS` set): each world's server address and current player count, with address copy and invite-link creation. A world whose player API cannot be reached shows status unknown instead of a count.
+- Events on my page: scheduled events with time, world, address, and attendees; join or leave an event, create an event for a world from `INVITE_WORLDS`, and delete events you created.
 - Equivalence credential approvals (`/approvals`): review, approve, or reject pending requests, manage Authentik account linking, and revoke issued credentials.
 - Authentik sign-in (`/login/authentik`, OIDC authorization code + PKCE) alongside password sign-in. Disabled (503) until the `AUTHENTIK_*` variables are set. Verify the Authentik connection in your own deployment before relying on it.
 - Public relay of the bridge's `/.well-known/jwks.json` and `/.well-known/basis-equivalence.json`.
@@ -39,7 +46,17 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 - `/admin` — administrative panel (**no visitor authentication**, see Security)
 - `/login` — AccountServ sign-in (account name + password)
 - `/logout` — end the web session
-- `/mypage` — account, sign-in status, upload/approvals links, user search, friends (sign-in required)
+- `/mypage` — account, sign-in status, upload/approvals links, notifications, user search, friends with presence, invites, profile, blocks, world list, events (sign-in required)
+- `/invite/<token>` — public invite page: inviter, world, server address, expiry, and how to join
+- `/api/friends/presence` — friend online presence per world (sign-in required)
+- `/api/invites` — list your invites and invites for you (`GET`); create an invite (`POST`, CSRF)
+- `/api/invites/revoke` — revoke one of your invites (`POST`, CSRF)
+- `/api/notifications`, `/api/notifications/read` — notifications and mark-as-read (sign-in required; read needs CSRF)
+- `/api/profile` — your profile or `?account=<name>` (`GET`); update your profile (`POST`, CSRF)
+- `/api/blocks`, `/api/blocks/add`, `/api/blocks/remove` — blocked users (sign-in required; changes need CSRF)
+- `/api/reports` — report a user with a reason (`POST`, CSRF)
+- `/api/worlds/list` — worlds from `INVITE_WORLDS` with player counts (sign-in required)
+- `/api/events`, `/api/events/delete`, `/api/events/rsvp` — events, deletion, and join/leave (sign-in required; changes need CSRF)
 - `/lang/ja`, `/lang/en` — switch the interface language and save it in a cookie
 - `/upload` — default-library upload (sign-in required)
 - `/approvals` — equivalence credential approvals and Authentik linking (sign-in required)
@@ -65,7 +82,8 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 | `AUTHENTIK_TOKEN_URL` | *(unset)* | Authentik OIDC token endpoint |
 | `AUTHENTIK_CLIENT_ID` | *(unset)* | OIDC client ID |
 | `AUTHENTIK_CLIENT_SECRET` | *(unset)* | OIDC client secret |
-| `DASHBOARD_PUBLIC_URL` | *(unset)* | Public base URL of this dashboard, used to build the OIDC redirect URI (`<base>/login/authentik/callback`), which must match the Authentik provider registration exactly |
+| `DASHBOARD_PUBLIC_URL` | *(unset)* | Public base URL of this dashboard, used to build the OIDC redirect URI (`<base>/login/authentik/callback`), which must match the Authentik provider registration exactly, and invite links (`<base>/invite/<token>`). Without it, invite links are built from the request `Host` header. |
+| `INVITE_WORLDS` | *(unset)* | JSON array of worlds offered for presence, invites, the world list, and events, e.g. `[{"slug":"sankaku","name":"Sankaku","address":"host.example:4297","apiBase":"http://basis:10677","apiKey":"<secret>"}]`. `address` is the server address shown to invitees; `apiBase`/`apiKey` are used server-side only to read `{apiBase}/api/players` with a Bearer token and are never sent to the browser. When unset or invalid, the invite and world-list UI is hidden and presence, invite creation, world list, and event creation return 503. |
 | `RUST_LOG` | `info` | Rust tracing filter |
 
 Wiring for the AccountServ pages: the Basis Server runs AccountServ with
@@ -99,6 +117,12 @@ live AccountServ web session, state-changing requests need the CSRF token
 and a same-site Origin, and the bridge secret alone cannot mint sessions,
 tickets, links, or equivalence credentials — a user proof or an existing
 session is always required.
+
+Invite links are bearer links: anyone who opens `/invite/<token>` sees the
+inviter, world, and server address until the invite expires or is revoked.
+Share them only with the people you mean to invite. The `apiKey` values in
+`INVITE_WORLDS` stay on the server; the browser only receives account
+names, online state, world names, and addresses.
 
 ## Development
 

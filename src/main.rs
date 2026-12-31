@@ -9,7 +9,7 @@ use axum::extract::{DefaultBodyLimit, Multipart, Path, Query};
 use reqwest::header::AUTHORIZATION;
 use tracing_subscriber::EnvFilter;
 use tower_http::trace::TraceLayer;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::env;
@@ -106,6 +106,79 @@ struct LocaleDict {
     approvals_to_mypage: String,
     approvals_to_upload: String,
     login_authentik: String,
+    presence_online: String,
+    presence_offline: String,
+    presence_unknown: String,
+    invite_title: String,
+    invite_desc: String,
+    invite_world_label: String,
+    invite_link_button: String,
+    invite_friend_button: String,
+    invite_created_label: String,
+    invite_copy_button: String,
+    invite_copied: String,
+    invite_copy_failed: String,
+    invite_mine_label: String,
+    invite_incoming_label: String,
+    invite_mine_empty: String,
+    invite_incoming_empty: String,
+    invite_revoke_button: String,
+    invite_expires_label: String,
+    invite_address_label: String,
+    invite_target_label: String,
+    invite_from_label: String,
+    invite_link_only: String,
+    invite_error: String,
+    invite_page_title: String,
+    invite_page_intro: String,
+    invite_howto_title: String,
+    invite_howto_desc: String,
+    invite_invalid_title: String,
+    invite_invalid_desc: String,
+    invite_unavailable_title: String,
+    invite_unavailable_desc: String,
+    notifications_title: String,
+    notifications_desc: String,
+    notifications_unread_label: String,
+    notifications_empty: String,
+    notifications_read_button: String,
+    notifications_read_all_button: String,
+    notifications_error: String,
+    profile_title: String,
+    profile_desc: String,
+    profile_display_name_label: String,
+    profile_bio_label: String,
+    profile_avatar_label: String,
+    profile_save_button: String,
+    profile_saved: String,
+    profile_error: String,
+    profile_view_button: String,
+    blocks_title: String,
+    blocks_desc: String,
+    blocks_empty: String,
+    block_button: String,
+    unblock_button: String,
+    report_button: String,
+    report_prompt: String,
+    report_done: String,
+    moderation_error: String,
+    worlds_title: String,
+    worlds_desc: String,
+    worlds_players_suffix: String,
+    worlds_error: String,
+    events_title: String,
+    events_desc: String,
+    events_empty: String,
+    events_title_label: String,
+    events_description_label: String,
+    events_starts_label: String,
+    events_create_button: String,
+    events_join_button: String,
+    events_leave_button: String,
+    events_delete_button: String,
+    events_attendees_label: String,
+    events_created_by_label: String,
+    events_error: String,
 }
 
 #[derive(Template)]
@@ -204,12 +277,45 @@ struct LoginTemplate {
     i18n: LocaleDict,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+struct InviteWorld {
+    slug: String,
+    name: String,
+    address: String,
+    #[serde(rename = "apiBase")]
+    api_base: String,
+    #[serde(rename = "apiKey")]
+    api_key: String,
+}
+
+#[derive(Debug, Clone)]
+struct InviteWorldOption {
+    slug: String,
+    name: String,
+}
+
 #[derive(Template)]
 #[template(path = "mypage.html")]
 struct MyPageTemplate {
     i18n: LocaleDict,
     account: String,
     csrf_token: String,
+    invite_worlds: Vec<InviteWorldOption>,
+}
+
+#[derive(Template)]
+#[template(path = "invite.html")]
+struct InviteTemplate {
+    i18n: LocaleDict,
+    valid: bool,
+    intro: String,
+    from_account: String,
+    world_name: String,
+    address: String,
+    target_account: String,
+    expires_utc: String,
+    error_title: String,
+    error_desc: String,
 }
 
 #[derive(Deserialize)]
@@ -322,6 +428,36 @@ async fn main() {
         .route("/api/friends", get(handle_friend_list))
         .route("/api/friends/add", axum::routing::post(handle_friend_add))
         .route("/api/friends/remove", axum::routing::post(handle_friend_remove))
+        .route("/api/friends/presence", get(handle_friend_presence))
+        .route(
+            "/api/invites",
+            get(handle_invite_list).post(handle_invite_create),
+        )
+        .route("/api/invites/revoke", axum::routing::post(handle_invite_revoke))
+        .route("/invite/{token}", get(handle_invite_page))
+        .route("/api/notifications", get(handle_notification_list))
+        .route(
+            "/api/notifications/read",
+            axum::routing::post(handle_notification_read),
+        )
+        .route(
+            "/api/profile",
+            get(handle_profile_get).post(handle_profile_update),
+        )
+        .route("/api/blocks", get(handle_block_list))
+        .route("/api/blocks/add", axum::routing::post(handle_block_add))
+        .route(
+            "/api/blocks/remove",
+            axum::routing::post(handle_block_remove),
+        )
+        .route("/api/reports", axum::routing::post(handle_report_create))
+        .route("/api/worlds/list", get(handle_world_list))
+        .route(
+            "/api/events",
+            get(handle_event_list).post(handle_event_create),
+        )
+        .route("/api/events/delete", axum::routing::post(handle_event_delete))
+        .route("/api/events/rsvp", axum::routing::post(handle_event_rsvp))
         .route("/approvals", get(handle_approvals_page))
         .route("/approvals/approve", axum::routing::post(handle_approval_decide))
         .route("/approvals/reject", axum::routing::post(handle_approval_reject))
@@ -343,13 +479,33 @@ async fn main() {
             axum::routing::post(handle_upload)
                 .layer(DefaultBodyLimit::max(upload_max_file_bytes() + 256 * 1024)),
         )
-        .layer(TraceLayer::new_for_http());
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &Request<axum::body::Body>| {
+                tracing::info_span!(
+                    "http",
+                    method = %request.method(),
+                    uri = %masked_uri(request.uri().path_and_query().map(|v| v.as_str()).unwrap_or("/")),
+                    version = ?request.version()
+                )
+            }),
+        );
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     info!("🚀 Dashboard Server running on http://{}", addr);
 
     axum::serve(listener, app).await.unwrap();
+}
+
+
+fn masked_uri(path_and_query: &str) -> String {
+    let path = path_and_query.split('?').next().unwrap_or("/");
+    if let Some(rest) = path.strip_prefix("/invite/") {
+        if !rest.is_empty() {
+            return "/invite/<redacted>".to_string();
+        }
+    }
+    path.to_string()
 }
 
 fn get_locale(headers: &HeaderMap) -> LocaleDict {
@@ -959,11 +1115,19 @@ async fn handle_mypage_page(headers: HeaderMap) -> impl IntoResponse {
                 .to_string();
             let csrf_token = csrf_token_for_session(&session_token);
             let i18n = get_locale(&headers);
+            let invite_worlds = invite_worlds()
+                .iter()
+                .map(|world| InviteWorldOption {
+                    slug: world.slug.clone(),
+                    name: world.name.clone(),
+                })
+                .collect();
             Html(
                 MyPageTemplate {
                     i18n,
                     account,
                     csrf_token,
+                    invite_worlds,
                 }
                 .render()
                 .unwrap(),
@@ -1068,6 +1232,817 @@ async fn handle_friend_remove(
     Json(payload): Json<FriendChangePayload>,
 ) -> impl IntoResponse {
     friend_change(headers, payload, "/internal/friends/remove").await
+}
+
+fn parse_invite_worlds(raw: Option<&str>) -> Vec<InviteWorld> {
+    let raw = match raw {
+        Some(value) if !value.trim().is_empty() => value,
+        _ => return Vec::new(),
+    };
+    match serde_json::from_str::<Vec<InviteWorld>>(raw) {
+        Ok(worlds) => worlds
+            .into_iter()
+            .filter(|world| {
+                !world.slug.trim().is_empty()
+                    && !world.name.trim().is_empty()
+                    && !world.address.trim().is_empty()
+                    && !world.api_base.trim().is_empty()
+                    && !world.api_key.is_empty()
+            })
+            .collect(),
+        Err(_) => {
+            warn!("INVITE_WORLDS is not a valid JSON array; invites are disabled.");
+            Vec::new()
+        }
+    }
+}
+
+fn invite_worlds() -> Vec<InviteWorld> {
+    parse_invite_worlds(env::var("INVITE_WORLDS").ok().as_deref())
+}
+
+async fn fetch_world_player_uuids(
+    world: InviteWorld,
+) -> Result<std::collections::HashSet<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = client
+        .get(format!(
+            "{}/api/players",
+            world.api_base.trim().trim_end_matches('/')
+        ))
+        .header(AUTHORIZATION, format!("Bearer {}", world.api_key))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("status {}", response.status()));
+    }
+    let value: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    let players = value
+        .get("players")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "players missing".to_string())?;
+    Ok(players
+        .iter()
+        .filter_map(|player| player.get("uuid").and_then(|v| v.as_str()))
+        .map(|uuid| uuid.to_ascii_lowercase())
+        .collect())
+}
+
+fn presence_friends_json(
+    targets: &[(String, String)],
+    online: &std::collections::HashMap<String, (String, String)>,
+    any_world_failed: bool,
+) -> serde_json::Value {
+    let friends: Vec<serde_json::Value> = targets
+        .iter()
+        .map(|(account, uuid)| match online.get(&uuid.to_ascii_lowercase()) {
+            Some((slug, name)) => serde_json::json!({
+                "account": account,
+                "online": true,
+                "unknown": false,
+                "worldSlug": slug,
+                "worldName": name,
+            }),
+            None => serde_json::json!({
+                "account": account,
+                "online": false,
+                "unknown": any_world_failed,
+                "worldSlug": null,
+                "worldName": null,
+            }),
+        })
+        .collect();
+    serde_json::json!({ "friends": friends })
+}
+
+async fn handle_friend_presence(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    let worlds = invite_worlds();
+    if worlds.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Invites are not configured.",
+        );
+    }
+    let (status, value) = match bridge_post(
+        "/internal/friends/presence-targets",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => {
+            return json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable.")
+        }
+    };
+    if !status.is_success() {
+        return (status, Json(value)).into_response();
+    }
+    let targets: Vec<(String, String)> = match value.get("friends").and_then(|v| v.as_array()) {
+        Some(friends) => friends
+            .iter()
+            .filter_map(|friend| {
+                let account = friend.get("account").and_then(|v| v.as_str())?;
+                let uuid = friend.get("uuid").and_then(|v| v.as_str())?;
+                Some((account.to_string(), uuid.to_string()))
+            })
+            .collect(),
+        None => {
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                "Internal bridge returned an invalid response.",
+            )
+        }
+    };
+    let mut tasks = tokio::task::JoinSet::new();
+    for world in worlds {
+        let slug = world.slug.clone();
+        let name = world.name.clone();
+        tasks.spawn(async move {
+            let result = fetch_world_player_uuids(world).await;
+            (slug, name, result)
+        });
+    }
+    let mut online: std::collections::HashMap<String, (String, String)> =
+        std::collections::HashMap::new();
+    let mut any_world_failed = false;
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((slug, name, Ok(uuids))) => {
+                for uuid in uuids {
+                    online.entry(uuid).or_insert_with(|| (slug.clone(), name.clone()));
+                }
+            }
+            Ok((slug, _, Err(e))) => {
+                any_world_failed = true;
+                warn!("Failed to fetch players for world {}: {}", slug, e);
+            }
+            Err(e) => {
+                any_world_failed = true;
+                warn!("Player fetch task failed: {}", e);
+            }
+        }
+    }
+    (
+        StatusCode::OK,
+        Json(presence_friends_json(&targets, &online, any_world_failed)),
+    )
+        .into_response()
+}
+
+fn build_invite_url(
+    public_url: Option<&str>,
+    host: Option<&str>,
+    forwarded_proto: Option<&str>,
+    token: &str,
+) -> String {
+    let path = format!("/invite/{}", urlencoding(token));
+    if let Some(base) = public_url.map(|v| v.trim().trim_end_matches('/')) {
+        if !base.is_empty() {
+            return format!("{}{}", base, path);
+        }
+    }
+    let host = host.unwrap_or("localhost").trim();
+    let host = if host.is_empty() { "localhost" } else { host };
+    let scheme = match forwarded_proto
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("http") => "http",
+        Some("https") => "https",
+        _ if host.starts_with("localhost") || host.starts_with("127.") => "http",
+        _ => "https",
+    };
+    format!("{}://{}{}", scheme, host, path)
+}
+
+fn invite_url(headers: &HeaderMap, token: &str) -> String {
+    build_invite_url(
+        env::var("DASHBOARD_PUBLIC_URL").ok().as_deref(),
+        headers.get("host").and_then(|v| v.to_str().ok()),
+        headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok()),
+        token,
+    )
+}
+
+#[derive(Deserialize)]
+struct InviteCreatePayload {
+    #[serde(rename = "worldSlug")]
+    world_slug: String,
+    #[serde(rename = "targetAccount")]
+    target_account: Option<String>,
+    #[serde(rename = "ttlHours")]
+    ttl_hours: Option<u64>,
+    csrf: String,
+}
+
+async fn handle_invite_create(
+    headers: HeaderMap,
+    Json(payload): Json<InviteCreatePayload>,
+) -> impl IntoResponse {
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let worlds = invite_worlds();
+    if worlds.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Invites are not configured.",
+        );
+    }
+    let world = match worlds.iter().find(|world| world.slug == payload.world_slug) {
+        Some(world) => world,
+        None => return json_error(StatusCode::BAD_REQUEST, "Unknown world."),
+    };
+    if let Some(ttl_hours) = payload.ttl_hours {
+        if ttl_hours == 0 || ttl_hours > 24 * 30 {
+            return json_error(StatusCode::BAD_REQUEST, "Invalid ttlHours.");
+        }
+    }
+    let target_account = payload
+        .target_account
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let mut body = serde_json::json!({
+        "sessionToken": session_token,
+        "worldSlug": world.slug,
+        "worldName": world.name,
+        "address": world.address,
+    });
+    if let Some(target_account) = target_account {
+        body["targetAccount"] = serde_json::Value::String(target_account);
+    }
+    if let Some(ttl_hours) = payload.ttl_hours {
+        body["ttlHours"] = serde_json::json!(ttl_hours);
+    }
+    match bridge_post("/internal/invites/create", body).await {
+        Ok((status, mut value)) if status.is_success() => {
+            let token = value
+                .get("token")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if token.is_empty() {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Internal bridge did not issue an invite.",
+                );
+            }
+            value["url"] = serde_json::Value::String(invite_url(&headers, &token));
+            (status, Json(value)).into_response()
+        }
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn handle_invite_list(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    match bridge_post(
+        "/internal/invites/list",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+#[derive(Deserialize)]
+struct InviteRevokePayload {
+    id: serde_json::Value,
+    csrf: String,
+}
+
+async fn handle_invite_revoke(
+    headers: HeaderMap,
+    Json(payload): Json<InviteRevokePayload>,
+) -> impl IntoResponse {
+    let session_token = match session_cookie_value(&headers) {
+        Some(token) => token,
+        None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    match bridge_post(
+        "/internal/invites/revoke",
+        serde_json::json!({ "sessionToken": session_token, "id": payload.id }),
+    )
+    .await
+    {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn handle_invite_page(headers: HeaderMap, Path(token): Path<String>) -> impl IntoResponse {
+    let i18n = get_locale(&headers);
+    let result = bridge_post(
+        "/internal/invites/resolve",
+        serde_json::json!({ "token": token }),
+    )
+    .await;
+    match result {
+        Ok((status, value)) if status.is_success() => {
+            let from_account = value
+                .get("fromAccount")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let world_name = value
+                .get("worldName")
+                .and_then(|v| v.as_str())
+                .filter(|v| !v.is_empty())
+                .or_else(|| value.get("worldSlug").and_then(|v| v.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let intro = i18n
+                .invite_page_intro
+                .replace("{from}", &from_account)
+                .replace("{world}", &world_name);
+            let template = InviteTemplate {
+                i18n,
+                valid: true,
+                intro,
+                from_account,
+                world_name,
+                address: value
+                    .get("address")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                target_account: value
+                    .get("targetAccount")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                expires_utc: value
+                    .get("expiresUtc")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                error_title: String::new(),
+                error_desc: String::new(),
+            };
+            (StatusCode::OK, Html(template.render().unwrap())).into_response()
+        }
+        Ok((status, _)) if status == StatusCode::NOT_FOUND => {
+            let template = InviteTemplate {
+                error_title: i18n.invite_invalid_title.clone(),
+                error_desc: i18n.invite_invalid_desc.clone(),
+                i18n,
+                valid: false,
+                intro: String::new(),
+                from_account: String::new(),
+                world_name: String::new(),
+                address: String::new(),
+                target_account: String::new(),
+                expires_utc: String::new(),
+            };
+            (StatusCode::NOT_FOUND, Html(template.render().unwrap())).into_response()
+        }
+        Ok((status, _)) => {
+            warn!("Invite resolve failed with status {}", status);
+            let template = InviteTemplate {
+                error_title: i18n.invite_unavailable_title.clone(),
+                error_desc: i18n.invite_unavailable_desc.clone(),
+                i18n,
+                valid: false,
+                intro: String::new(),
+                from_account: String::new(),
+                world_name: String::new(),
+                address: String::new(),
+                target_account: String::new(),
+                expires_utc: String::new(),
+            };
+            (StatusCode::BAD_GATEWAY, Html(template.render().unwrap())).into_response()
+        }
+        Err(_) => {
+            let template = InviteTemplate {
+                error_title: i18n.invite_unavailable_title.clone(),
+                error_desc: i18n.invite_unavailable_desc.clone(),
+                i18n,
+                valid: false,
+                intro: String::new(),
+                from_account: String::new(),
+                world_name: String::new(),
+                address: String::new(),
+                target_account: String::new(),
+                expires_utc: String::new(),
+            };
+            (StatusCode::BAD_GATEWAY, Html(template.render().unwrap())).into_response()
+        }
+    }
+}
+
+fn session_token_or_401(
+    headers: &HeaderMap,
+) -> Result<String, axum::response::Response> {
+    session_cookie_value(headers)
+        .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "Sign in required."))
+}
+
+async fn bridge_passthrough(
+    path: &str,
+    body: serde_json::Value,
+) -> axum::response::Response {
+    match bridge_post(path, body).await {
+        Ok((status, value)) => (status, Json(value)).into_response(),
+        Err(_) => json_error(StatusCode::BAD_GATEWAY, "Internal bridge is unreachable."),
+    }
+}
+
+async fn handle_notification_list(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    bridge_passthrough(
+        "/internal/notifications/list",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct NotificationReadPayload {
+    id: Option<serde_json::Value>,
+    csrf: String,
+}
+
+async fn handle_notification_read(
+    headers: HeaderMap,
+    Json(payload): Json<NotificationReadPayload>,
+) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let mut body = serde_json::json!({ "sessionToken": session_token });
+    if let Some(id) = payload.id {
+        body["id"] = id;
+    }
+    bridge_passthrough("/internal/notifications/read", body).await
+}
+
+#[derive(Deserialize)]
+struct ProfileQuery {
+    account: Option<String>,
+}
+
+async fn handle_profile_get(
+    headers: HeaderMap,
+    Query(query): Query<ProfileQuery>,
+) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    let mut body = serde_json::json!({ "sessionToken": session_token });
+    if let Some(account) = query
+        .account
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        body["account"] = serde_json::Value::String(account);
+    }
+    bridge_passthrough("/internal/profile/get", body).await
+}
+
+#[derive(Deserialize)]
+struct ProfileUpdatePayload {
+    #[serde(rename = "displayName")]
+    display_name: String,
+    bio: String,
+    #[serde(rename = "avatarName")]
+    avatar_name: String,
+    csrf: String,
+}
+
+async fn handle_profile_update(
+    headers: HeaderMap,
+    Json(payload): Json<ProfileUpdatePayload>,
+) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let display_name = payload.display_name.trim().to_string();
+    let bio = payload.bio.trim().to_string();
+    let avatar_name = payload.avatar_name.trim().to_string();
+    if display_name.chars().count() > 64
+        || bio.chars().count() > 1000
+        || avatar_name.chars().count() > 128
+    {
+        return json_error(StatusCode::BAD_REQUEST, "Profile field is too long.");
+    }
+    bridge_passthrough(
+        "/internal/profile/update",
+        serde_json::json!({
+            "sessionToken": session_token,
+            "displayName": display_name,
+            "bio": bio,
+            "avatarName": avatar_name,
+        }),
+    )
+    .await
+}
+
+async fn handle_block_list(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    bridge_passthrough(
+        "/internal/blocks/list",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+}
+
+async fn block_change(
+    headers: HeaderMap,
+    payload: FriendChangePayload,
+    bridge_path: &str,
+) -> axum::response::Response {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let account = payload.account.trim().to_string();
+    if account.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "Account is required.");
+    }
+    bridge_passthrough(
+        bridge_path,
+        serde_json::json!({ "sessionToken": session_token, "account": account }),
+    )
+    .await
+}
+
+async fn handle_block_add(
+    headers: HeaderMap,
+    Json(payload): Json<FriendChangePayload>,
+) -> impl IntoResponse {
+    block_change(headers, payload, "/internal/blocks/add").await
+}
+
+async fn handle_block_remove(
+    headers: HeaderMap,
+    Json(payload): Json<FriendChangePayload>,
+) -> impl IntoResponse {
+    block_change(headers, payload, "/internal/blocks/remove").await
+}
+
+#[derive(Deserialize)]
+struct ReportCreatePayload {
+    account: String,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_report_create(
+    headers: HeaderMap,
+    Json(payload): Json<ReportCreatePayload>,
+) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let account = payload.account.trim().to_string();
+    let reason = payload.reason.trim().to_string();
+    if account.is_empty() || reason.is_empty() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Account and reason are required.",
+        );
+    }
+    if reason.chars().count() > 1000 {
+        return json_error(StatusCode::BAD_REQUEST, "Reason is too long.");
+    }
+    bridge_passthrough(
+        "/internal/reports/create",
+        serde_json::json!({
+            "sessionToken": session_token,
+            "account": account,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+async fn handle_world_list(headers: HeaderMap) -> impl IntoResponse {
+    if let Err(resp) = session_token_or_401(&headers) {
+        return resp;
+    }
+    let worlds = invite_worlds();
+    if worlds.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Invites are not configured.",
+        );
+    }
+    let mut tasks = tokio::task::JoinSet::new();
+    for world in &worlds {
+        let world = world.clone();
+        let slug = world.slug.clone();
+        tasks.spawn(async move {
+            let result = fetch_world_player_uuids(world).await;
+            (slug, result)
+        });
+    }
+    let mut counts: std::collections::HashMap<String, Option<usize>> =
+        std::collections::HashMap::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((slug, Ok(uuids))) => {
+                counts.insert(slug, Some(uuids.len()));
+            }
+            Ok((slug, Err(e))) => {
+                warn!("Failed to fetch players for world {}: {}", slug, e);
+                counts.insert(slug, None);
+            }
+            Err(e) => {
+                warn!("Player fetch task failed: {}", e);
+            }
+        }
+    }
+    let entries: Vec<serde_json::Value> = worlds
+        .iter()
+        .map(|world| {
+            let count = counts.get(&world.slug).copied().flatten();
+            serde_json::json!({
+                "slug": world.slug,
+                "name": world.name,
+                "address": world.address,
+                "players": count,
+                "unknown": count.is_none(),
+            })
+        })
+        .collect();
+    (StatusCode::OK, Json(serde_json::json!({ "worlds": entries }))).into_response()
+}
+
+async fn handle_event_list(headers: HeaderMap) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    bridge_passthrough(
+        "/internal/events/list",
+        serde_json::json!({ "sessionToken": session_token }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct EventCreatePayload {
+    title: String,
+    description: Option<String>,
+    #[serde(rename = "worldSlug")]
+    world_slug: String,
+    #[serde(rename = "startsUtc")]
+    starts_utc: String,
+    csrf: String,
+}
+
+async fn handle_event_create(
+    headers: HeaderMap,
+    Json(payload): Json<EventCreatePayload>,
+) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let worlds = invite_worlds();
+    if worlds.is_empty() {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Invites are not configured.",
+        );
+    }
+    let world = match worlds.iter().find(|world| world.slug == payload.world_slug) {
+        Some(world) => world,
+        None => return json_error(StatusCode::BAD_REQUEST, "Unknown world."),
+    };
+    let title = payload.title.trim().to_string();
+    let description = payload
+        .description
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    let starts_utc = payload.starts_utc.trim().to_string();
+    if title.is_empty() || starts_utc.is_empty() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Title and startsUtc are required.",
+        );
+    }
+    if title.chars().count() > 120 || description.chars().count() > 2000 {
+        return json_error(StatusCode::BAD_REQUEST, "Event field is too long.");
+    }
+    bridge_passthrough(
+        "/internal/events/create",
+        serde_json::json!({
+            "sessionToken": session_token,
+            "title": title,
+            "description": description,
+            "worldSlug": world.slug,
+            "worldName": world.name,
+            "address": world.address,
+            "startsUtc": starts_utc,
+        }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct EventDeletePayload {
+    id: serde_json::Value,
+    csrf: String,
+}
+
+async fn handle_event_delete(
+    headers: HeaderMap,
+    Json(payload): Json<EventDeletePayload>,
+) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    bridge_passthrough(
+        "/internal/events/delete",
+        serde_json::json!({ "sessionToken": session_token, "id": payload.id }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct EventRsvpPayload {
+    id: serde_json::Value,
+    join: bool,
+    csrf: String,
+}
+
+async fn handle_event_rsvp(
+    headers: HeaderMap,
+    Json(payload): Json<EventRsvpPayload>,
+) -> impl IntoResponse {
+    let session_token = match session_token_or_401(&headers) {
+        Ok(token) => token,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    bridge_passthrough(
+        "/internal/events/rsvp",
+        serde_json::json!({
+            "sessionToken": session_token,
+            "id": payload.id,
+            "join": payload.join,
+        }),
+    )
+    .await
 }
 
 async fn handle_upload_page(headers: HeaderMap) -> impl IntoResponse {
@@ -2040,4 +3015,82 @@ async fn handle_well_known_jwks() -> impl IntoResponse {
 
 async fn handle_well_known_metadata() -> impl IntoResponse {
     well_known_proxy("/.well-known/basis-equivalence.json").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_worlds_unset_or_invalid_is_empty() {
+        assert!(parse_invite_worlds(None).is_empty());
+        assert!(parse_invite_worlds(Some("")).is_empty());
+        assert!(parse_invite_worlds(Some("not json")).is_empty());
+        assert!(parse_invite_worlds(Some("[]")).is_empty());
+    }
+
+    #[test]
+    fn invite_worlds_parses_entries_and_drops_incomplete() {
+        let raw = r#"[
+            {"slug":"sankaku","name":"Sankaku","address":"host.example:4297","apiBase":"http://basis:10677","apiKey":"secret"},
+            {"slug":"","name":"Broken","address":"host.example:4298","apiBase":"http://basis:10678","apiKey":"secret"}
+        ]"#;
+        let worlds = parse_invite_worlds(Some(raw));
+        assert_eq!(worlds.len(), 1);
+        assert_eq!(worlds[0].slug, "sankaku");
+        assert_eq!(worlds[0].api_base, "http://basis:10677");
+    }
+
+    #[test]
+    fn presence_marks_online_offline_and_unknown() {
+        let targets = vec![
+            ("alice".to_string(), "AAAA".to_string()),
+            ("bob".to_string(), "bbbb".to_string()),
+        ];
+        let mut online = std::collections::HashMap::new();
+        online.insert(
+            "aaaa".to_string(),
+            ("sankaku".to_string(), "Sankaku".to_string()),
+        );
+        let value = presence_friends_json(&targets, &online, false);
+        assert_eq!(value["friends"][0]["online"], true);
+        assert_eq!(value["friends"][0]["worldName"], "Sankaku");
+        assert_eq!(value["friends"][1]["online"], false);
+        assert_eq!(value["friends"][1]["unknown"], false);
+        let value = presence_friends_json(&targets, &online, true);
+        assert_eq!(value["friends"][1]["unknown"], true);
+        assert!(value["friends"][0].get("uuid").is_none());
+    }
+
+    #[test]
+    fn invite_url_prefers_public_url_then_host() {
+        assert_eq!(
+            build_invite_url(
+                Some("https://dash.example.com/"),
+                Some("internal:4000"),
+                None,
+                "tok en"
+            ),
+            "https://dash.example.com/invite/tok%20en"
+        );
+        assert_eq!(
+            build_invite_url(None, Some("dash.example.com"), None, "abc"),
+            "https://dash.example.com/invite/abc"
+        );
+        assert_eq!(
+            build_invite_url(None, Some("localhost:4000"), None, "abc"),
+            "http://localhost:4000/invite/abc"
+        );
+        assert_eq!(
+            build_invite_url(None, Some("dash.example.com"), Some("http"), "abc"),
+            "http://dash.example.com/invite/abc"
+        );
+    }
+    #[test]
+    fn masked_uri_hides_invite_token_and_query() {
+        assert_eq!(masked_uri("/invite/secret-token"), "/invite/<redacted>");
+        assert_eq!(masked_uri("/invite/secret-token?x=1"), "/invite/<redacted>");
+        assert_eq!(masked_uri("/login/authentik/callback?code=secret"), "/login/authentik/callback");
+        assert_eq!(masked_uri("/mypage"), "/mypage");
+    }
 }

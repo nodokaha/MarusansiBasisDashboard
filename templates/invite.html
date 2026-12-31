@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ i18n.title }} - {{ i18n.invite_page_title }}</title>
+    <style>
+        :root { color-scheme: light; --bg:#f3f6fb; --panel:#fff; --text:#172033; --muted:#64748b; --line:#dbe3ef; --primary:#2563eb; }
+        * { box-sizing:border-box; }
+        body { font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin:0; padding:24px; background:var(--bg); color:var(--text); }
+        .container { max-width:640px; margin:auto; }
+        .topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+        h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
+        h2 { font-size:1.05rem; margin:0 0 8px; }
+        .section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; }
+        .flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+        button { font:inherit; background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+        button:hover { filter:brightness(.92); }
+        button:focus-visible, a:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+        .muted { color:var(--muted); font-size:.88rem; }
+        .row { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); }
+        .row:last-child { border-bottom:0; }
+        .address { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:1.05rem; overflow-wrap:anywhere; word-break:break-word; }
+        .notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
+        .notice:empty { display:none; }
+        @media(max-width:800px) { body{padding:12px}.section{padding:15px}.topbar{align-items:flex-start} }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header class="topbar">
+        <h1>✉️ {{ i18n.invite_page_title }}</h1>
+        <div class="flex"><a href="/lang/ja">日本語</a><a href="/lang/en">English</a><a href="/">Monitor</a></div>
+    </header>
+    {% if valid %}
+    <section class="section">
+        <p>{{ intro }}</p>
+        <div class="row"><span class="muted">{{ i18n.invite_from_label }}</span><strong>{{ from_account }}</strong></div>
+        <div class="row"><span class="muted">{{ i18n.invite_world_label }}</span><strong>{{ world_name }}</strong></div>
+        {% if !target_account.is_empty() %}
+        <div class="row"><span class="muted">{{ i18n.invite_target_label }}</span><strong>{{ target_account }}</strong></div>
+        {% endif %}
+        <div class="row"><span class="muted">{{ i18n.invite_expires_label }}</span><strong data-expires="{{ expires_utc }}">{{ expires_utc }}</strong></div>
+    </section>
+    <section class="section">
+        <h2>{{ i18n.invite_address_label }}</h2>
+        <div class="flex">
+            <code class="address" id="address">{{ address }}</code>
+            <button type="button" id="copy-address">{{ i18n.invite_copy_button }}</button>
+        </div>
+        <div class="notice" id="copy-result"></div>
+    </section>
+    <section class="section">
+        <h2>{{ i18n.invite_howto_title }}</h2>
+        <p class="muted">{{ i18n.invite_howto_desc }}</p>
+    </section>
+    {% else %}
+    <section class="section">
+        <h2>{{ error_title }}</h2>
+        <p class="muted">{{ error_desc }}</p>
+    </section>
+    {% endif %}
+</div>
+<script>
+document.querySelectorAll('[data-expires]').forEach(function(el){
+ const date = new Date(el.getAttribute('data-expires'));
+ if(!isNaN(date.getTime())) el.textContent = date.toLocaleString();
+});
+const copyButton = document.getElementById('copy-address');
+if(copyButton){
+ copyButton.addEventListener('click', async function(){
+  const result = document.getElementById('copy-result');
+  const text = document.getElementById('address').textContent;
+  try {
+   await navigator.clipboard.writeText(text);
+   result.textContent = '{{ i18n.invite_copied }}';
+  } catch(err) {
+   result.textContent = '{{ i18n.invite_copy_failed }}';
+  }
+ });
+}
+</script>
+</body>
+</html>
