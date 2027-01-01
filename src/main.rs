@@ -194,6 +194,7 @@ struct LocaleDict {
     events_attendees_label: String,
     events_created_by_label: String,
     events_error: String,
+    events_share_x_button: String,
     perm_title: String,
     perm_desc: String,
     perm_link: String,
@@ -294,6 +295,18 @@ struct LocaleDict {
     perm_loading: String,
     perm_library_mine_title: String,
     perm_library_mine_desc: String,
+    perm_kick_button: String,
+    perm_confirm_kick: String,
+    perm_motd_title: String,
+    perm_motd_desc: String,
+    perm_motd_label: String,
+    perm_motd_button: String,
+    perm_library_republish_button: String,
+    perm_library_delete_button: String,
+    perm_confirm_republish: String,
+    perm_confirm_delete_library: String,
+    perm_nav_events: String,
+    perm_nav_motd: String,
 }
 
 #[derive(Template)]
@@ -561,6 +574,22 @@ async fn main() {
         .route("/api/admin/suspensions/remove", axum::routing::post(handle_admin_suspensions_remove))
         .route("/api/library/items", get(handle_library_items))
         .route("/api/library/hide", axum::routing::post(handle_library_hide))
+        .route(
+            "/api/library/republish",
+            axum::routing::post(handle_library_republish),
+        )
+        .route(
+            "/api/library/delete",
+            axum::routing::post(handle_library_delete),
+        )
+        .route(
+            "/api/admin/players/kick",
+            axum::routing::post(handle_admin_players_kick),
+        )
+        .route(
+            "/api/admin/motd",
+            get(handle_admin_motd_get).post(handle_admin_motd_set),
+        )
         .route("/admin/players", get(handle_get_players))
         .route("/admin/worlds", get(handle_get_worlds))
         .route("/admin/worlds/load", axum::routing::post(handle_post_world_load))
@@ -917,6 +946,18 @@ fn valid_reason(reason: &str) -> bool {
     !reason.is_empty() && reason.chars().count() <= 1000
 }
 
+fn valid_uuid(uuid: &str) -> bool {
+    let uuid = uuid.trim();
+    !uuid.is_empty()
+        && uuid.chars().count() <= 256
+        && !uuid.chars().any(|c| c.is_control())
+}
+
+fn valid_motd(motd: &str) -> bool {
+    motd.chars().count() <= 256
+        && !motd.chars().any(|c| c.is_control() && c != '\n')
+}
+
 fn valid_suspension_hours(hours: Option<i64>) -> bool {
     matches!(hours, None | Some(1) | Some(24) | Some(168) | Some(720))
 }
@@ -927,7 +968,7 @@ async fn handle_admin_redirect() -> impl IntoResponse {
 
 fn forbidden_page(headers: &HeaderMap) -> axum::response::Response {
     let i18n = get_locale(headers);
-    let lang = if i18n.perm_title == "ワールドアクション" {
+    let lang = if i18n.perm_title == "サーバーアクション" {
         "ja"
     } else {
         "en"
@@ -959,7 +1000,7 @@ async fn handle_permissions_page(headers: HeaderMap) -> impl IntoResponse {
         Err(resp) => return resp,
     };
     let i18n = get_locale(&headers);
-    let lang = if i18n.perm_title == "ワールドアクション" {
+    let lang = if i18n.perm_title == "サーバーアクション" {
         "ja".to_string()
     } else {
         "en".to_string()
@@ -1206,21 +1247,22 @@ async fn handle_library_items(headers: HeaderMap) -> impl IntoResponse {
 }
 
 #[derive(Deserialize)]
-struct LibraryHidePayload {
+struct LibraryActionPayload {
     id: serde_json::Value,
     reason: String,
     csrf: String,
 }
 
-async fn handle_library_hide(
-    headers: HeaderMap,
-    Json(payload): Json<LibraryHidePayload>,
-) -> impl IntoResponse {
-    let (session_token, account, _amr) = match require_session(&headers).await {
+async fn library_action(
+    headers: &HeaderMap,
+    payload: LibraryActionPayload,
+    bridge_path: &str,
+) -> axum::response::Response {
+    let (session_token, account, _amr) = match require_session(headers).await {
         Some(v) => v,
         None => return json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
     };
-    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+    if let Err(resp) = check_csrf_and_origin(headers, &session_token, &payload.csrf) {
         return resp;
     }
     let reason = payload.reason.trim().to_string();
@@ -1228,10 +1270,110 @@ async fn handle_library_hide(
         return json_error(StatusCode::BAD_REQUEST, "Reason is required.");
     }
     bridge_passthrough(
-        "/internal/library/hide",
+        bridge_path,
         serde_json::json!({
             "actor": account,
             "id": payload.id,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+async fn handle_library_hide(
+    headers: HeaderMap,
+    Json(payload): Json<LibraryActionPayload>,
+) -> impl IntoResponse {
+    library_action(&headers, payload, "/internal/library/hide").await
+}
+
+async fn handle_library_republish(
+    headers: HeaderMap,
+    Json(payload): Json<LibraryActionPayload>,
+) -> impl IntoResponse {
+    library_action(&headers, payload, "/internal/library/republish").await
+}
+
+async fn handle_library_delete(
+    headers: HeaderMap,
+    Json(payload): Json<LibraryActionPayload>,
+) -> impl IntoResponse {
+    library_action(&headers, payload, "/internal/library/delete").await
+}
+
+#[derive(Deserialize)]
+struct PlayerKickPayload {
+    uuid: String,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_admin_players_kick(
+    headers: HeaderMap,
+    Json(payload): Json<PlayerKickPayload>,
+) -> impl IntoResponse {
+    let (session_token, account, _roles) = match require_role(&headers, 2).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let uuid = payload.uuid.trim().to_string();
+    let reason = payload.reason.trim().to_string();
+    if !valid_uuid(&uuid) || !valid_reason(&reason) {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid kick.");
+    }
+    bridge_passthrough(
+        "/internal/players/kick",
+        serde_json::json!({
+            "actor": account,
+            "uuid": uuid,
+            "reason": reason,
+        }),
+    )
+    .await
+}
+
+async fn handle_admin_motd_get(headers: HeaderMap) -> impl IntoResponse {
+    let (_session_token, account, _roles) = match require_role(&headers, 3).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    bridge_passthrough(
+        "/internal/motd/get",
+        serde_json::json!({ "actor": account }),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct MotdSetPayload {
+    motd: String,
+    reason: String,
+    csrf: String,
+}
+
+async fn handle_admin_motd_set(
+    headers: HeaderMap,
+    Json(payload): Json<MotdSetPayload>,
+) -> impl IntoResponse {
+    let (session_token, account, _roles) = match require_role(&headers, 3).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = check_csrf_and_origin(&headers, &session_token, &payload.csrf) {
+        return resp;
+    }
+    let reason = payload.reason.trim().to_string();
+    if !valid_motd(&payload.motd) || !valid_reason(&reason) {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid MOTD.");
+    }
+    bridge_passthrough(
+        "/internal/motd/set",
+        serde_json::json!({
+            "actor": account,
+            "motd": payload.motd,
             "reason": reason,
         }),
     )
@@ -3945,6 +4087,16 @@ mod tests {
         assert!(valid_suspension_hours(Some(24)));
         assert!(!valid_suspension_hours(Some(2)));
         assert!(!valid_suspension_hours(Some(-1)));
+        assert!(valid_uuid("3f6b2c1e-0000-4000-8000-000000000001"));
+        assert!(!valid_uuid(""));
+        assert!(!valid_uuid("  "));
+        assert!(!valid_uuid(&"a".repeat(257)));
+        assert!(!valid_uuid("a\u{7}b"));
+        assert!(valid_motd(""));
+        assert!(valid_motd("Welcome\nto the world"));
+        assert!(!valid_motd(&"a".repeat(257)));
+        assert!(!valid_motd("a\tb"));
+        assert!(!valid_motd("a\u{1b}b"));
     }
 
 }

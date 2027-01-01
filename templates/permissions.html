@@ -70,7 +70,9 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <nav class="nav">
 {% if is_moderator %}<a href="#reports">{{ i18n.perm_nav_reports }}</a>{% endif %}
 <a href="#library">{{ i18n.perm_nav_library }}</a>
+<a href="#events">{{ i18n.perm_nav_events }}</a>
 {% if is_moderator %}<a href="#announce">{{ i18n.perm_nav_announce }}</a>
+{% if is_admin %}<a href="#motd">{{ i18n.perm_nav_motd }}</a>{% endif %}
 <a href="#suspensions">{{ i18n.perm_nav_suspensions }}</a>
 <a href="#roles">{{ i18n.perm_nav_roles }}</a>
 <a href="#audit">{{ i18n.perm_nav_audit }}</a>{% endif %}
@@ -95,6 +97,26 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <p class="muted" id="library-empty">{{ i18n.perm_loading }}</p>
 </section>
 
+<section class="section" id="events">
+<h2>📅 {{ i18n.events_title }}</h2>
+<p class="muted">{{ i18n.events_desc }}</p>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadEvents()">{{ i18n.perm_refresh_button }}</button></div>
+<ul id="event-list"></ul>
+<p class="muted" id="event-empty">{{ i18n.perm_loading }}</p>
+{% if !invite_worlds.is_empty() %}
+<form id="event-form" style="margin-top:16px">
+<div class="field"><label for="event-title">{{ i18n.events_title_label }}</label><input id="event-title" maxlength="120" required autocomplete="off"></div>
+<div class="field"><label for="event-description">{{ i18n.events_description_label }}</label><textarea id="event-description" maxlength="2000"></textarea></div>
+<div class="field"><label for="event-world">{{ i18n.invite_world_label }}</label>
+<select id="event-world">
+{% for world in invite_worlds %}<option value="{{ world.slug }}">{{ world.name }}</option>{% endfor %}
+</select></div>
+<div class="field"><label for="event-starts">{{ i18n.events_starts_label }}</label><input id="event-starts" type="datetime-local" required></div>
+<button type="submit">{{ i18n.events_create_button }}</button>
+</form>
+{% endif %}
+</section>
+
 {% if is_moderator %}
 <section class="section" id="announce">
 <h2>📢 {{ i18n.perm_announce_title }}</h2>
@@ -102,6 +124,17 @@ code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:an
 <div class="flex"><input type="text" id="announce-msg" placeholder="{{ i18n.perm_announce_placeholder }}" maxlength="1000" style="flex:1;min-width:0;width:auto">
 <button type="button" onclick="sendAnnounce()">{{ i18n.perm_announce_button }}</button></div>
 </section>
+
+{% if is_admin %}
+<section class="section" id="motd">
+<h2>💬 {{ i18n.perm_motd_title }}</h2>
+<p class="muted">{{ i18n.perm_motd_desc }}</p>
+<div class="field"><label for="motd-text">{{ i18n.perm_motd_label }}</label><textarea id="motd-text" maxlength="256"></textarea></div>
+<div class="field"><label for="motd-reason">{{ i18n.perm_reason_label }}</label><textarea id="motd-reason" placeholder="{{ i18n.perm_reason_placeholder }}" maxlength="1000"></textarea></div>
+<button type="button" onclick="reviewMotd()">{{ i18n.perm_motd_button }}</button>
+<div id="motd-confirm"></div>
+</section>
+{% endif %}
 
 <div class="grid">
 <section class="section">
@@ -229,6 +262,12 @@ const TEXT = {
  reasonPrompt: "{{ i18n.perm_reason_placeholder }}",
  libraryEmpty: "{{ i18n.perm_library_empty }}", hide: "{{ i18n.perm_library_hide_button }}",
  owner: "{{ i18n.perm_library_owner }}", hidden: "{{ i18n.perm_library_hidden }}", confirmHide: "{{ i18n.perm_confirm_hide }}",
+ republish: "{{ i18n.perm_library_republish_button }}", deleteLibrary: "{{ i18n.perm_library_delete_button }}",
+ confirmRepublish: "{{ i18n.perm_confirm_republish }}", confirmDeleteLibrary: "{{ i18n.perm_confirm_delete_library }}",
+ confirmKick: "{{ i18n.perm_confirm_kick }}", motdLabel: "{{ i18n.perm_motd_label }}",
+ eventsEmpty: "{{ i18n.events_empty }}", eventsJoin: "{{ i18n.events_join_button }}", eventsLeave: "{{ i18n.events_leave_button }}",
+ eventsDelete: "{{ i18n.events_delete_button }}", eventsAttendees: "{{ i18n.events_attendees_label }}",
+ eventsCreatedBy: "{{ i18n.events_created_by_label }}", eventsShareX: "{{ i18n.events_share_x_button }}",
  suspensionsEmpty: "{{ i18n.perm_suspensions_empty }}", removeSuspension: "{{ i18n.perm_suspend_remove_button }}",
  confirmRemove: "{{ i18n.perm_confirm_remove_suspension }}", expires: "{{ i18n.perm_expires_label }}",
  rolesEmpty: "{{ i18n.perm_roles_empty }}", auditEmpty: "{{ i18n.perm_audit_empty }}",
@@ -351,20 +390,141 @@ function loadLibrary() {
     item.mode !== undefined ? String(item.mode) : (item.kind || ""),
     item.hidden ? TEXT.hidden : ""
    ]));
-   if (!item.hidden && item.canHide) {
-    const button = make("button", TEXT.hide, "danger");
+   const actions = make("div", "", "flex");
+   function libraryButton(label, className, url, confirmText) {
+    const button = make("button", label, className);
     button.type = "button";
     button.addEventListener("click", async function(){
      const reason = window.prompt(TEXT.reasonPrompt);
      if (!reason || !reason.trim()) return;
-     if (!window.confirm(TEXT.confirmHide)) return;
-     if (await postJson("/api/library/hide", {id: item.id, reason: reason.trim()})) loadLibrary();
+     if (!window.confirm(confirmText)) return;
+     if (await postJson(url, {id: item.id, reason: reason.trim()})) loadLibrary();
     });
-    li.appendChild(button);
+    actions.appendChild(button);
    }
+   if (!item.hidden && item.canHide) libraryButton(TEXT.hide, "danger", "/api/library/hide", TEXT.confirmHide);
+   if (item.canRepublish) libraryButton(TEXT.republish, "", "/api/library/republish", TEXT.confirmRepublish);
+   if (item.canDelete) libraryButton(TEXT.deleteLibrary, "danger", "/api/library/delete", TEXT.confirmDeleteLibrary);
+   if (actions.children.length) li.appendChild(actions);
    list.appendChild(li);
   });
   return items.length;
+ });
+}
+function attendeeName(entry) {
+ return typeof entry === "string" ? entry : (entry.account || "");
+}
+function formatEventDate(value) {
+ if (!value) return "";
+ const date = new Date(value);
+ return isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+async function shareEventToX(event) {
+ const popup = window.open("", "_blank");
+ let inviteUrl = "";
+ try {
+  const starts = new Date(event.startsUtc);
+  let ttlHours = 24;
+  if (!isNaN(starts.getTime())) {
+   ttlHours = Math.min(168, Math.max(1, Math.ceil((starts.getTime() - Date.now()) / 3600000) + 2));
+  }
+  const res = await fetch("/api/invites", {method: "POST", headers: {"Content-Type": "application/json"},
+   body: JSON.stringify({worldSlug: event.worldSlug, ttlHours: ttlHours, csrf: CSRF_TOKEN})});
+  const data = await res.json().catch(function(){ return {}; });
+  if (res.ok && data.url) inviteUrl = data.url;
+ } catch (err) {}
+ const lines = [event.title || ""];
+ if (event.startsUtc) lines.push(formatEventDate(event.startsUtc));
+ const place = (event.worldName || event.worldSlug || "") + (event.address ? " " + event.address : "");
+ if (place.trim()) lines.push(place.trim());
+ if (event.description) lines.push(event.description);
+ if (inviteUrl) lines.push(inviteUrl);
+ const shareUrl = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(lines.join("\n"));
+ if (popup) popup.location.href = shareUrl; else window.open(shareUrl, "_blank");
+}
+function loadEvents() {
+ return loadList("/api/events", "event-list", "event-empty", TEXT.eventsEmpty, function(data, list){
+  const events = data.events || [];
+  events.forEach(function(event){
+   const attendees = (event.attendees || []).map(attendeeName).filter(function(name){ return name; });
+   const li = document.createElement("li");
+   li.appendChild(itemMain(event.title || "", [
+    formatEventDate(event.startsUtc),
+    (event.worldName || event.worldSlug || "") + (event.address ? " · " + event.address : ""),
+    event.description || "",
+    event.createdBy ? TEXT.eventsCreatedBy + ": " + event.createdBy : "",
+    TEXT.eventsAttendees + ": " + (attendees.length ? attendees.join(", ") : "0")
+   ]));
+   const actions = make("div", "", "flex");
+   const joined = attendees.indexOf(MY_ACCOUNT) !== -1;
+   const rsvpButton = make("button", joined ? TEXT.eventsLeave : TEXT.eventsJoin, joined ? "secondary" : "");
+   rsvpButton.type = "button";
+   rsvpButton.addEventListener("click", async function(){
+    if (await postJson("/api/events/rsvp", {id: event.id, join: !joined})) loadEvents();
+   });
+   actions.appendChild(rsvpButton);
+   const shareButton = make("button", TEXT.eventsShareX, "secondary");
+   shareButton.type = "button";
+   shareButton.addEventListener("click", function(){ shareEventToX(event); });
+   actions.appendChild(shareButton);
+   if (event.createdBy && event.createdBy === MY_ACCOUNT) {
+    const deleteButton = make("button", TEXT.eventsDelete, "danger");
+    deleteButton.type = "button";
+    deleteButton.addEventListener("click", async function(){
+     if (await postJson("/api/events/delete", {id: event.id})) loadEvents();
+    });
+    actions.appendChild(deleteButton);
+   }
+   li.appendChild(actions);
+   list.appendChild(li);
+  });
+  return events.length;
+ });
+}
+const eventForm = document.getElementById("event-form");
+if (eventForm) eventForm.addEventListener("submit", async function(event){
+ event.preventDefault();
+ const starts = new Date(document.getElementById("event-starts").value);
+ const created = await postJson("/api/events", {
+  title: document.getElementById("event-title").value,
+  description: document.getElementById("event-description").value,
+  worldSlug: document.getElementById("event-world").value,
+  startsUtc: isNaN(starts.getTime()) ? "" : starts.toISOString()
+ });
+ if (created) { eventForm.reset(); loadEvents(); }
+});
+async function kickPlayer(uuid) {
+ const reason = window.prompt(TEXT.reasonPrompt);
+ if (!reason || !reason.trim()) return;
+ if (!window.confirm(TEXT.confirmKick)) return;
+ if (await postJson("/api/admin/players/kick", {uuid: uuid, reason: reason.trim()})) loadPlayers();
+}
+async function loadMotd() {
+ if (!IS_ADMIN) return;
+ const input = document.getElementById("motd-text");
+ if (!input) return;
+ try {
+  const res = await fetch("/api/admin/motd");
+  const data = await res.json().catch(function(){ return {}; });
+  if (!res.ok) { status(failText(res, data), true); return; }
+  input.value = data.motd || "";
+ } catch (err) {
+  status(TEXT.error, true);
+ }
+}
+function reviewMotd() {
+ const motd = document.getElementById("motd-text").value;
+ const reason = document.getElementById("motd-reason").value.trim();
+ if (!reason) { status(TEXT.error, true); return; }
+ showConfirm("motd-confirm", [
+  TEXT.motdLabel + ": " + motd,
+  TEXT.reason + ": " + reason
+ ], async function(){
+  if (await postJson("/api/admin/motd", {motd: motd, reason: reason})) {
+   document.getElementById("motd-reason").value = "";
+   loadMotd();
+  }
  });
 }
 function loadSuspensions() {
@@ -629,6 +789,8 @@ if (playerFilter) playerFilter.addEventListener("input", function(e){
 });
 const IS_MODERATOR = {% if is_moderator %}true{% else %}false{% endif %};
 loadLibrary();
+loadEvents();
+if (IS_ADMIN) loadMotd();
 if (IS_MODERATOR) {
  loadReports();
  loadSuspensions();

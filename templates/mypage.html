@@ -642,6 +642,10 @@ function renderEvents(events){
   rsvpButton.textContent = joined ? '{{ i18n.events_leave_button }}' : '{{ i18n.events_join_button }}';
   rsvpButton.addEventListener('click', function(){ rsvpEvent(event.id, !joined); });
   actions.appendChild(rsvpButton);
+  const shareButton = document.createElement('button'); shareButton.type = 'button'; shareButton.className = 'secondary';
+  shareButton.textContent = '{{ i18n.events_share_x_button }}';
+  shareButton.addEventListener('click', function(){ shareEventToX(event); });
+  actions.appendChild(shareButton);
   if(event.createdBy && event.createdBy === MY_ACCOUNT){
    const deleteButton = document.createElement('button'); deleteButton.type = 'button'; deleteButton.className = 'danger'; deleteButton.textContent = '{{ i18n.events_delete_button }}';
    deleteButton.addEventListener('click', function(){ deleteEvent(event.id); });
@@ -649,6 +653,30 @@ function renderEvents(events){
   }
   li.append(main, actions); list.appendChild(li);
  });
+}
+
+async function shareEventToX(event){
+ const popup = window.open('', '_blank');
+ let inviteUrl = '';
+ try {
+  const starts = new Date(event.startsUtc);
+  let ttlHours = 24;
+  if(!isNaN(starts.getTime())){
+   ttlHours = Math.min(168, Math.max(1, Math.ceil((starts.getTime() - Date.now()) / 3600000) + 2));
+  }
+  const r = await fetch('/api/invites', {method:'POST', headers:{'Content-Type':'application/json'},
+   body: JSON.stringify({worldSlug: event.worldSlug, ttlHours: ttlHours, csrf: CSRF_TOKEN})});
+  const data = await r.json().catch(function(){ return {}; });
+  if(r.ok && data.url) inviteUrl = data.url;
+ } catch(err) {}
+ const lines = [event.title || ''];
+ if(event.startsUtc) lines.push(formatExpires(event.startsUtc));
+ const place = (event.worldName || event.worldSlug || '') + (event.address ? ' ' + event.address : '');
+ if(place.trim()) lines.push(place.trim());
+ if(event.description) lines.push(event.description);
+ if(inviteUrl) lines.push(inviteUrl);
+ const shareUrl = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(lines.join('\n'));
+ if(popup) popup.location.href = shareUrl; else window.open(shareUrl, '_blank');
 }
 async function loadEvents(){
  const r = await fetch('/api/events');
