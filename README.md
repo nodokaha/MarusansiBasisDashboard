@@ -17,13 +17,14 @@ credential approvals, and Authentik (OIDC) sign-in.
 - Profile on my page: edit your display name, bio, and avatar name, choose who can see it (public, friends only, or private), copy your shareable profile link (`/u/<account>`), and view a friend's profile from the friend list. The shared page shows the display name, bio, and avatar name, with an add-friend button (sign-in returns to the profile page) and invite-link creation for signed-in visitors.
 - Blocking and reporting: block or report users from the friend list and search results, and review or undo your blocks on my page.
 - World list on my page (with `INVITE_WORLDS` set): each world's server address and current player count, with address copy and invite-link creation. A world whose player API cannot be reached shows status unknown instead of a count.
-- Events on my page: scheduled events with time, world, address, and attendees; join or leave an event, create an event for a world from `INVITE_WORLDS`, and delete events you created. Each event has a Post to X button that creates an invite link and opens a post with the event name, time, and link.
+- Events on my page: scheduled events with time, world, address, and attendees; join or leave an event, create an event for a world from `INVITE_WORLDS`, and delete events you created.
 - Equivalence credential approvals (`/approvals`): review, approve, or reject pending requests, manage Authentik account linking, and end equivalence-credential sessions from the session list.
 - Authentik sign-in (`/login/authentik`, OIDC authorization code + PKCE) alongside password sign-in. Disabled (503) until the `AUTHENTIK_*` variables are set. Verify the Authentik connection in your own deployment before relying on it.
 - Public relay of the bridge's `/.well-known/jwks.json` and `/.well-known/basis-equivalence.json`.
 - Japanese and English interface. The language follows the browser language automatically.
 - Player search, responsive tables, optional five-second auto-refresh, URL/delay validation, and visible request-error feedback.
 - Docker image and Docker Compose deployment support.
+- Post to X: each event has a button that creates an invite link and opens a post with the event name, time, and link.
 
 The AccountServ-backed pages (`/login`, `/upload`, `/approvals`, Authentik
 sign-in, `/.well-known/*`) need the AccountServ web bridge on the Basis
