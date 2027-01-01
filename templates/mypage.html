@@ -67,6 +67,14 @@
     <section class="section">
         <a class="navlink" href="/upload"><strong>📚 {{ i18n.mypage_upload_link }}</strong><span class="muted">{{ i18n.mypage_upload_desc }}</span></a>
         <a class="navlink" href="/approvals"><strong>✅ {{ i18n.approvals_link }}</strong><span class="muted">{{ i18n.approvals_desc }}</span></a>
+        {% if show_admin %}<a class="navlink" href="/admin/permissions"><strong>🛡️ {{ i18n.perm_link }}</strong><span class="muted">{{ i18n.perm_link_desc }}</span></a>{% endif %}
+    </section>
+    <section class="section">
+        <h1 style="font-size:1.2rem">📚 {{ i18n.perm_library_mine_title }}</h1>
+        <p class="muted">{{ i18n.perm_library_mine_desc }}</p>
+        <ul id="library-mine-list"></ul>
+        <p class="muted" id="library-mine-empty">{{ i18n.perm_loading }}</p>
+        <div class="muted" id="library-mine-result"></div>
     </section>
     <section class="section">
         <h1 style="font-size:1.2rem">🔔 {{ i18n.notifications_title }} <span class="badge" id="notification-unread" title="{{ i18n.notifications_unread_label }}" style="display:none"></span></h1>
@@ -634,6 +642,10 @@ function renderEvents(events){
   rsvpButton.textContent = joined ? '{{ i18n.events_leave_button }}' : '{{ i18n.events_join_button }}';
   rsvpButton.addEventListener('click', function(){ rsvpEvent(event.id, !joined); });
   actions.appendChild(rsvpButton);
+  const shareButton = document.createElement('button'); shareButton.type = 'button'; shareButton.className = 'secondary';
+  shareButton.textContent = '{{ i18n.events_share_x_button }}';
+  shareButton.addEventListener('click', function(){ shareEventToX(event); });
+  actions.appendChild(shareButton);
   if(event.createdBy && event.createdBy === MY_ACCOUNT){
    const deleteButton = document.createElement('button'); deleteButton.type = 'button'; deleteButton.className = 'danger'; deleteButton.textContent = '{{ i18n.events_delete_button }}';
    deleteButton.addEventListener('click', function(){ deleteEvent(event.id); });
@@ -641,6 +653,30 @@ function renderEvents(events){
   }
   li.append(main, actions); list.appendChild(li);
  });
+}
+
+async function shareEventToX(event){
+ const popup = window.open('', '_blank');
+ let inviteUrl = '';
+ try {
+  const starts = new Date(event.startsUtc);
+  let ttlHours = 24;
+  if(!isNaN(starts.getTime())){
+   ttlHours = Math.min(168, Math.max(1, Math.ceil((starts.getTime() - Date.now()) / 3600000) + 2));
+  }
+  const r = await fetch('/api/invites', {method:'POST', headers:{'Content-Type':'application/json'},
+   body: JSON.stringify({worldSlug: event.worldSlug, ttlHours: ttlHours, csrf: CSRF_TOKEN})});
+  const data = await r.json().catch(function(){ return {}; });
+  if(r.ok && data.url) inviteUrl = data.url;
+ } catch(err) {}
+ const lines = [event.title || ''];
+ if(event.startsUtc) lines.push(formatExpires(event.startsUtc));
+ const place = (event.worldName || event.worldSlug || '') + (event.address ? ' ' + event.address : '');
+ if(place.trim()) lines.push(place.trim());
+ if(event.description) lines.push(event.description);
+ if(inviteUrl) lines.push(inviteUrl);
+ const shareUrl = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(lines.join('\n'));
+ if(popup) popup.location.href = shareUrl; else window.open(shareUrl, '_blank');
 }
 async function loadEvents(){
  const r = await fetch('/api/events');
@@ -684,6 +720,47 @@ loadProfile();
 loadBlocks();
 loadWorlds();
 loadEvents();
+async function loadLibraryMine(){
+ const list = document.getElementById('library-mine-list');
+ const empty = document.getElementById('library-mine-empty');
+ const result = document.getElementById('library-mine-result');
+ try {
+  const r = await fetch('/api/library/items');
+  const data = await r.json().catch(function(){ return {}; });
+  list.innerHTML = '';
+  if(!r.ok){ empty.textContent = r.status === 403 ? '{{ i18n.perm_forbidden }}' : '{{ i18n.perm_error }}'; return; }
+  const items = (data.items || data.library || []).filter(function(item){
+   return (item.owner || item.account || '') === MY_ACCOUNT;
+  });
+  empty.textContent = items.length ? '' : '{{ i18n.perm_library_empty }}';
+  empty.style.display = items.length ? 'none' : 'block';
+  items.forEach(function(item){
+   const li = document.createElement('li');
+   const main = inviteMainElement(item.name || item.title || String(item.id), [
+    item.hidden ? '{{ i18n.perm_library_hidden }}' : ''
+   ]);
+   li.appendChild(main);
+   if(!item.hidden){
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'danger';
+    button.textContent = '{{ i18n.perm_library_hide_button }}';
+    button.addEventListener('click', async function(){
+     const reason = window.prompt('{{ i18n.perm_reason_placeholder }}');
+     if(!reason || !reason.trim()) return;
+     if(!window.confirm('{{ i18n.perm_confirm_hide }}')) return;
+     const res = await postJson('/api/library/hide', {id: item.id, reason: reason.trim()});
+     if(res.ok){ result.textContent = '{{ i18n.perm_done }}'; loadLibraryMine(); }
+     else result.textContent = res.status === 403 ? '{{ i18n.perm_forbidden }}' : (res.data.error || '{{ i18n.perm_error }}');
+    });
+    li.appendChild(button);
+   }
+   list.appendChild(li);
+  });
+ } catch(err) {
+  empty.textContent = '{{ i18n.perm_error }}';
+ }
+}
+loadLibraryMine();
 </script>
 </body>
 </html>

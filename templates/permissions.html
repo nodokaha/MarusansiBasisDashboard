@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ i18n.title }} - {{ i18n.perm_title }}</title>
+<style>
+:root { color-scheme: light; --bg:#f3f6fb; --panel:#fff; --text:#172033; --muted:#64748b; --line:#dbe3ef; --primary:#2563eb; --danger:#dc2626; }
+* { box-sizing:border-box; }
+body { font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin:0; padding:24px; background:var(--bg); color:var(--text); }
+.container { max-width:1100px; margin:auto; }
+.topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:16px; }
+h1 { margin:0; font-size:clamp(1.4rem,3vw,2rem); }
+h2 { margin-top:0; font-size:1.15rem; }
+h3 { margin-top:0; font-size:1rem; }
+.section { background:var(--panel); padding:20px; border:1px solid var(--line); border-radius:12px; margin-bottom:20px; box-shadow:0 4px 16px #0f172a0a; min-width:0; scroll-margin-top:16px; }
+.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+.flex { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.flex > * { min-width:0; }
+.nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:20px; }
+.nav a { background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:7px 13px; text-decoration:none; color:var(--primary); font-weight:600; }
+button, select, input, textarea { font:inherit; }
+button { background:var(--primary); color:white; border:0; padding:9px 13px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+button:hover { filter:brightness(.92); }
+button:disabled { opacity:.55; cursor:wait; }
+button.danger { background:var(--danger); }
+button.secondary { background:#e2e8f0; color:var(--text); }
+input, select, textarea { border:1px solid #cbd5e1; border-radius:7px; padding:9px 10px; background:white; color:inherit; max-width:100%; width:100%; }
+textarea { min-height:64px; resize:vertical; }
+input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+.field { margin-bottom:12px; display:flex; flex-direction:column; gap:5px; }
+.radio-group { display:flex; flex-wrap:wrap; gap:14px; margin:7px 0; }
+.radio-group label { display:flex; align-items:center; gap:5px; }
+.radio-group input { width:auto; margin:0; }
+.toolbar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+.toolbar input { flex:1; min-width:160px; width:auto; }
+.toolbar button { flex:none; }
+.table-wrap { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; margin-top:12px; font-size:.92rem; }
+th, td { border-bottom:1px solid var(--line); padding:10px 8px; text-align:left; vertical-align:top; overflow-wrap:anywhere; }
+th { background:#f8fafc; font-weight:650; white-space:nowrap; }
+ul { list-style:none; margin:10px 0 0; padding:0; }
+li { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:10px 0; border-bottom:1px solid var(--line); }
+li:last-child { border-bottom:0; }
+.item-main { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.muted { color:var(--muted); font-size:.88rem; }
+.notice { padding:10px 12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; margin:10px 0; overflow-wrap:anywhere; word-break:break-word; }
+.notice.error { background:#fef2f2; color:#b91c1c; }
+.notice:empty { display:none; }
+.confirm { border:2px solid var(--primary); border-radius:12px; padding:16px; margin-top:14px; background:#eff6ff; overflow-wrap:anywhere; }
+.badge { display:inline-block; padding:2px 10px; border-radius:999px; background:#dbeafe; color:#1d4ed8; font-weight:700; font-size:.85rem; }
+code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+.role-scope { border:1px solid var(--line); border-radius:10px; padding:14px; margin-top:14px; min-width:0; }
+.role-scope > h3 { margin-bottom:4px; overflow-wrap:anywhere; }
+.role-groups { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+.role-group h4 { margin:10px 0 2px; font-size:.95rem; }
+.role-group ul { margin-top:2px; }
+.role-group li { padding:7px 0; }
+@media(max-width:800px) { .role-groups{grid-template-columns:1fr} }
+@media(max-width:800px) { body{padding:12px}.grid{grid-template-columns:1fr}.section{padding:15px}.topbar{align-items:flex-start} }
+</style>
+</head>
+<body>
+<div class="container">
+<header class="topbar">
+<h1>🛡️ {{ i18n.perm_title }}</h1>
+<div class="flex"><span class="muted">{{ account }}</span><span class="badge">{{ i18n.perm_your_role }}: {{ role_label }}</span><a href="/mypage">{{ i18n.perm_back_mypage }}</a><a href="/">Monitor</a></div>
+</header>
+<p class="muted">{{ i18n.perm_desc }}</p>
+<nav class="nav">
+{% if is_moderator %}<a href="#reports">{{ i18n.perm_nav_reports }}</a>{% endif %}
+<a href="#library">{{ i18n.perm_nav_library }}</a>
+<a href="#events">{{ i18n.perm_nav_events }}</a>
+{% if is_moderator %}<a href="#announce">{{ i18n.perm_nav_announce }}</a>
+{% if is_admin %}<a href="#motd">{{ i18n.perm_nav_motd }}</a>{% endif %}
+<a href="#suspensions">{{ i18n.perm_nav_suspensions }}</a>
+<a href="#roles">{{ i18n.perm_nav_roles }}</a>
+<a href="#audit">{{ i18n.perm_nav_audit }}</a>{% endif %}
+</nav>
+<div id="status-message" class="notice" role="status" aria-live="polite"></div>
+
+{% if is_moderator %}
+<section class="section" id="reports">
+<h2>🚩 {{ i18n.perm_reports_title }}</h2>
+<p class="muted">{{ i18n.perm_reports_desc }}</p>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadReports()">{{ i18n.perm_refresh_button }}</button></div>
+<ul id="report-list"></ul>
+<p class="muted" id="report-empty">{{ i18n.perm_loading }}</p>
+</section>
+{% endif %}
+
+<section class="section" id="library">
+<h2>📚 {{ i18n.perm_library_title }}</h2>
+<p class="muted">{{ i18n.perm_library_desc }}</p>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadLibrary()">{{ i18n.perm_refresh_button }}</button></div>
+<ul id="library-list"></ul>
+<p class="muted" id="library-empty">{{ i18n.perm_loading }}</p>
+</section>
+
+<section class="section" id="events">
+<h2>📅 {{ i18n.events_title }}</h2>
+<p class="muted">{{ i18n.events_desc }}</p>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadEvents()">{{ i18n.perm_refresh_button }}</button></div>
+<ul id="event-list"></ul>
+<p class="muted" id="event-empty">{{ i18n.perm_loading }}</p>
+{% if !invite_worlds.is_empty() %}
+<form id="event-form" style="margin-top:16px">
+<div class="field"><label for="event-title">{{ i18n.events_title_label }}</label><input id="event-title" maxlength="120" required autocomplete="off"></div>
+<div class="field"><label for="event-description">{{ i18n.events_description_label }}</label><textarea id="event-description" maxlength="2000"></textarea></div>
+<div class="field"><label for="event-world">{{ i18n.invite_world_label }}</label>
+<select id="event-world">
+{% for world in invite_worlds %}<option value="{{ world.slug }}">{{ world.name }}</option>{% endfor %}
+</select></div>
+<div class="field"><label for="event-starts">{{ i18n.events_starts_label }}</label><input id="event-starts" type="datetime-local" required></div>
+<button type="submit">{{ i18n.events_create_button }}</button>
+</form>
+{% endif %}
+</section>
+
+{% if is_moderator %}
+<section class="section" id="announce">
+<h2>📢 {{ i18n.perm_announce_title }}</h2>
+<p class="muted">{{ i18n.perm_announce_desc }}</p>
+<div class="flex"><input type="text" id="announce-msg" placeholder="{{ i18n.perm_announce_placeholder }}" maxlength="1000" style="flex:1;min-width:0;width:auto">
+<button type="button" onclick="sendAnnounce()">{{ i18n.perm_announce_button }}</button></div>
+</section>
+
+{% if is_admin %}
+<section class="section" id="motd">
+<h2>💬 {{ i18n.perm_motd_title }}</h2>
+<p class="muted">{{ i18n.perm_motd_desc }}</p>
+<div class="field"><label for="motd-text">{{ i18n.perm_motd_label }}</label><textarea id="motd-text" maxlength="256"></textarea></div>
+<div class="field"><label for="motd-reason">{{ i18n.perm_reason_label }}</label><textarea id="motd-reason" placeholder="{{ i18n.perm_reason_placeholder }}" maxlength="1000"></textarea></div>
+<button type="button" onclick="reviewMotd()">{{ i18n.perm_motd_button }}</button>
+<div id="motd-confirm"></div>
+</section>
+{% endif %}
+
+<div class="grid">
+<section class="section">
+<h2>👥 {{ i18n.perm_players_title }}</h2>
+<div class="toolbar"><input id="player-filter" type="search" placeholder="{{ i18n.perm_search_players_placeholder }}">
+<button type="button" class="secondary" onclick="loadPlayers()">{{ i18n.perm_refresh_button }}</button></div>
+<div class="table-wrap" id="players-container" aria-live="polite">{{ i18n.perm_loading }}</div>
+</section>
+<section class="section">
+<h2>🌐 {{ i18n.perm_worlds_title }}</h2>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadWorlds()">{{ i18n.perm_refresh_button }}</button>
+{% if is_admin %}<button type="button" class="danger" onclick="clearWorlds()">{{ i18n.perm_clear_worlds_button }}</button>{% endif %}</div>
+<div class="table-wrap" id="worlds-container" aria-live="polite">{{ i18n.perm_loading }}</div>
+</section>
+</div>
+{% endif %}
+
+{% if is_admin %}
+<section class="section">
+<h2>⚙️ {{ i18n.perm_world_ops_title }}</h2>
+<div class="grid">
+<div>
+<h3>{{ i18n.perm_load_world_title }}</h3>
+<div class="field"><label for="load-url">{{ i18n.perm_url_label }}</label><input type="url" id="load-url" placeholder="https://…"></div>
+<div class="field"><label for="load-password">{{ i18n.perm_password_optional_label }}</label><input type="password" id="load-password" autocomplete="new-password"></div>
+<div class="field"><label><input type="checkbox" id="load-persistent" style="width:auto"> {{ i18n.perm_persistent_label }}</label></div>
+<div class="field"><span>{{ i18n.perm_strategy_label }}</span><div class="radio-group">
+<label><input type="radio" name="load-strategy" value="synchronized" checked> {{ i18n.perm_strategy_synchronized }}</label>
+<label><input type="radio" name="load-strategy" value="immediate"> {{ i18n.perm_strategy_immediate }}</label>
+</div></div>
+<button type="button" onclick="loadWorldSubmit()">{{ i18n.perm_load_button }}</button>
+</div>
+<div>
+<h3>{{ i18n.perm_switch_world_title }}</h3>
+<div class="field"><label for="switch-url">{{ i18n.perm_url_label }}</label><input type="url" id="switch-url" placeholder="https://…"></div>
+<div class="field"><label for="switch-announce">{{ i18n.perm_switch_announce_label }}</label><input type="text" id="switch-announce" maxlength="1000"></div>
+<div class="field"><label for="switch-delay">{{ i18n.perm_delay_label }}</label><input type="number" id="switch-delay" value="0" min="0" max="300"></div>
+<div class="field"><span>{{ i18n.perm_strategy_label }}</span><div class="radio-group">
+<label><input type="radio" name="switch-strategy" value="synchronized" checked> {{ i18n.perm_strategy_synchronized }}</label>
+<label><input type="radio" name="switch-strategy" value="immediate"> {{ i18n.perm_strategy_immediate }}</label>
+</div></div>
+<button type="button" onclick="switchWorldSubmit()">{{ i18n.perm_switch_button }}</button>
+</div>
+</div>
+</section>
+{% endif %}
+
+{% if is_moderator %}
+<section class="section" id="suspensions">
+<h2>⛔ {{ i18n.perm_suspensions_title }}</h2>
+<p class="muted">{{ i18n.perm_suspensions_desc }}</p>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadSuspensions()">{{ i18n.perm_refresh_button }}</button></div>
+<ul id="suspension-list"></ul>
+<p class="muted" id="suspension-empty">{{ i18n.perm_loading }}</p>
+<h3 style="margin-top:18px">{{ i18n.perm_suspensions_title }}</h3>
+<div class="field"><label for="suspend-target">{{ i18n.perm_target_label }}</label><input id="suspend-target" autocomplete="off"></div>
+<div class="field"><label for="suspend-scope">{{ i18n.perm_scope_label }}</label><input id="suspend-scope" list="scope-list" value="*" autocomplete="off"></div>
+<div class="field"><label for="suspend-hours">{{ i18n.perm_duration_label }}</label>
+<select id="suspend-hours">
+<option value="1">{{ i18n.perm_duration_1h }}</option>
+<option value="24" selected>{{ i18n.perm_duration_1d }}</option>
+<option value="168">{{ i18n.perm_duration_7d }}</option>
+<option value="720">{{ i18n.perm_duration_30d }}</option>
+<option value="">{{ i18n.perm_duration_forever }}</option>
+</select></div>
+<div class="field"><label for="suspend-reason">{{ i18n.perm_reason_label }}</label><textarea id="suspend-reason" placeholder="{{ i18n.perm_reason_placeholder }}" maxlength="1000"></textarea></div>
+<button type="button" class="danger" onclick="reviewSuspension()">{{ i18n.perm_suspend_button }}</button>
+<div id="suspend-confirm"></div>
+</section>
+
+<section class="section" id="roles">
+<h2>🔑 {{ i18n.perm_roles_title }}</h2>
+<p class="muted">{{ i18n.perm_roles_desc }}</p>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadRoles()">{{ i18n.perm_refresh_button }}</button></div>
+<div id="role-groups"></div>
+<p class="muted" id="role-empty">{{ i18n.perm_loading }}</p>
+<h3 style="margin-top:18px">{{ i18n.perm_role_member }}</h3>
+<p class="muted">{{ i18n.perm_member_search_hint }}</p>
+<div class="toolbar"><input id="member-search" type="search" placeholder="{{ i18n.perm_member_search_placeholder }}" autocomplete="off">
+<button type="button" onclick="searchMembers()">{{ i18n.perm_member_search_button }}</button></div>
+<ul id="member-results"></ul>
+<p class="muted" id="member-empty"></p>
+{% if is_admin %}
+<h3 style="margin-top:18px">{{ i18n.perm_grant_title }}</h3>
+<p class="muted">{{ i18n.perm_grant_desc }}</p>
+<div class="field"><label for="grant-target">{{ i18n.perm_target_label }}</label><input id="grant-target" autocomplete="off"></div>
+<div class="field"><label for="grant-scope">{{ i18n.perm_scope_label }}</label><input id="grant-scope" list="scope-list" value="*" autocomplete="off"></div>
+<div class="field"><label for="grant-role">{{ i18n.perm_your_role }}</label>
+<select id="grant-role">
+<option value="moderator">{{ i18n.perm_role_moderator }}</option>
+<option value="admin">{{ i18n.perm_role_admin }}</option>
+<option value="member">{{ i18n.perm_role_member }}</option>
+</select></div>
+<div class="field"><label for="grant-reason">{{ i18n.perm_reason_label }}</label><textarea id="grant-reason" placeholder="{{ i18n.perm_reason_placeholder }}" maxlength="1000"></textarea></div>
+<button type="button" onclick="reviewGrant()">{{ i18n.perm_grant_button }}</button>
+<div id="grant-confirm"></div>
+{% endif %}
+</section>
+
+<section class="section" id="audit">
+<h2>🧾 {{ i18n.perm_audit_title }}</h2>
+<p class="muted">{{ i18n.perm_audit_desc }}</p>
+<div class="toolbar"><button type="button" class="secondary" onclick="loadAudit()">{{ i18n.perm_refresh_button }}</button></div>
+<ul id="audit-list"></ul>
+<p class="muted" id="audit-empty">{{ i18n.perm_loading }}</p>
+</section>
+{% endif %}
+</div>
+<datalist id="scope-list">
+<option value="*">{{ i18n.perm_scope_global }}</option>
+{% for world in invite_worlds %}<option value="{{ world.slug }}">{{ world.name }}</option>{% endfor %}
+</datalist>
+<script>
+const CSRF_TOKEN = "{{ csrf_token }}";
+const MY_ACCOUNT = "{{ account }}";
+const IS_ADMIN = {% if is_admin %}true{% else %}false{% endif %};
+const TEXT = {
+ done: "{{ i18n.perm_done }}", error: "{{ i18n.perm_error }}", forbidden: "{{ i18n.perm_forbidden }}",
+ confirmTitle: "{{ i18n.perm_confirm_title }}", confirmButton: "{{ i18n.perm_confirm_button }}", cancel: "{{ i18n.perm_cancel_button }}",
+ target: "{{ i18n.perm_target_label }}", scope: "{{ i18n.perm_scope_label }}", reason: "{{ i18n.perm_reason_label }}",
+ role: "{{ i18n.perm_your_role }}", duration: "{{ i18n.perm_duration_label }}", globalScope: "{{ i18n.perm_scope_global }}",
+ admin: "{{ i18n.perm_role_admin }}", moderator: "{{ i18n.perm_role_moderator }}", member: "{{ i18n.perm_role_member }}",
+ reportsEmpty: "{{ i18n.perm_reports_empty }}", resolve: "{{ i18n.perm_report_resolve_button }}",
+ reporter: "{{ i18n.perm_report_from }}", reportTarget: "{{ i18n.perm_report_target }}",
+ reasonPrompt: "{{ i18n.perm_reason_placeholder }}",
+ libraryEmpty: "{{ i18n.perm_library_empty }}", hide: "{{ i18n.perm_library_hide_button }}",
+ owner: "{{ i18n.perm_library_owner }}", hidden: "{{ i18n.perm_library_hidden }}", confirmHide: "{{ i18n.perm_confirm_hide }}",
+ republish: "{{ i18n.perm_library_republish_button }}", deleteLibrary: "{{ i18n.perm_library_delete_button }}",
+ confirmRepublish: "{{ i18n.perm_confirm_republish }}", confirmDeleteLibrary: "{{ i18n.perm_confirm_delete_library }}",
+ confirmKick: "{{ i18n.perm_confirm_kick }}", motdLabel: "{{ i18n.perm_motd_label }}",
+ eventsEmpty: "{{ i18n.events_empty }}", eventsJoin: "{{ i18n.events_join_button }}", eventsLeave: "{{ i18n.events_leave_button }}",
+ eventsDelete: "{{ i18n.events_delete_button }}", eventsAttendees: "{{ i18n.events_attendees_label }}",
+ eventsCreatedBy: "{{ i18n.events_created_by_label }}", eventsShareX: "{{ i18n.events_share_x_button }}",
+ suspensionsEmpty: "{{ i18n.perm_suspensions_empty }}", removeSuspension: "{{ i18n.perm_suspend_remove_button }}",
+ confirmRemove: "{{ i18n.perm_confirm_remove_suspension }}", expires: "{{ i18n.perm_expires_label }}",
+ rolesEmpty: "{{ i18n.perm_roles_empty }}", auditEmpty: "{{ i18n.perm_audit_empty }}",
+ groupEmpty: "{{ i18n.perm_roles_group_empty }}", memberNote: "{{ i18n.perm_roles_member_note }}",
+ sourceEnvironment: "{{ i18n.perm_roles_source_environment }}",
+ memberSearchHint: "{{ i18n.perm_member_search_hint }}", memberSearchEmpty: "{{ i18n.perm_member_search_empty }}",
+ actor: "{{ i18n.perm_actor_label }}", action: "{{ i18n.perm_action_label }}", created: "{{ i18n.perm_created_label }}",
+ confirmClear: "{{ i18n.perm_confirm_clear_worlds }}"
+};
+function status(message, error) {
+ const el = document.getElementById("status-message");
+ el.textContent = message;
+ el.className = error ? "notice error" : "notice";
+}
+function failText(res, data) {
+ if (res.status === 403) return TEXT.forbidden;
+ return (data && data.error) || (TEXT.error + " (HTTP " + res.status + ")");
+}
+async function postJson(url, body) {
+ const payload = Object.assign({}, body, {csrf: CSRF_TOKEN});
+ const res = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
+ const data = await res.json().catch(function(){ return {}; });
+ if (!res.ok) { status(failText(res, data), true); return null; }
+ status(TEXT.done);
+ return data;
+}
+async function apiCall(url, method, body) {
+ const options = {method: method, headers: {"Accept": "application/json, text/html", "X-CSRF-Token": CSRF_TOKEN}};
+ if (body) { options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
+ const res = await fetch(url, options);
+ if (!res.ok) {
+  const data = await res.clone().json().catch(function(){ return {}; });
+  status(failText(res, data), true);
+  return null;
+ }
+ return res;
+}
+function make(tag, text, className) {
+ const el = document.createElement(tag);
+ if (text) el.textContent = text;
+ if (className) el.className = className;
+ return el;
+}
+function itemMain(title, lines) {
+ const main = make("div", "", "item-main");
+ main.appendChild(make("strong", title));
+ lines.forEach(function(line){ if (line) main.appendChild(make("span", line, "muted")); });
+ return main;
+}
+function scopeLabel(scope) { return scope === "*" ? TEXT.globalScope : scope; }
+function roleLabel(role) { return TEXT[role] || role; }
+function showConfirm(containerId, lines, action) {
+ const box = document.getElementById(containerId);
+ box.innerHTML = "";
+ const wrap = make("div", "", "confirm");
+ wrap.appendChild(make("h3", TEXT.confirmTitle));
+ lines.forEach(function(line){ wrap.appendChild(make("p", line)); });
+ const row = make("div", "", "flex");
+ const ok = make("button", TEXT.confirmButton);
+ ok.type = "button";
+ ok.addEventListener("click", async function(){ box.innerHTML = ""; await action(); });
+ const cancel = make("button", TEXT.cancel, "secondary");
+ cancel.type = "button";
+ cancel.addEventListener("click", function(){ box.innerHTML = ""; });
+ row.append(ok, cancel);
+ wrap.appendChild(row);
+ box.appendChild(wrap);
+ wrap.scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+async function loadList(url, listId, emptyId, emptyText, render) {
+ const list = document.getElementById(listId);
+ const empty = document.getElementById(emptyId);
+ try {
+  const res = await fetch(url);
+  const data = await res.json().catch(function(){ return {}; });
+  list.innerHTML = "";
+  if (!res.ok) { empty.textContent = failText(res, data); return; }
+  const rows = render(data, list);
+  empty.textContent = rows ? "" : emptyText;
+  empty.style.display = rows ? "none" : "block";
+ } catch (err) {
+  empty.textContent = TEXT.error;
+ }
+}
+function loadReports() {
+ return loadList("/api/admin/reports", "report-list", "report-empty", TEXT.reportsEmpty, function(data, list){
+  const reports = data.reports || [];
+  reports.forEach(function(report){
+   const li = document.createElement("li");
+   const from = report.from || report.reporter || report.fromAccount || "";
+   const target = report.target || report.account || report.targetAccount || "";
+   li.appendChild(itemMain(target || String(report.id), [
+    TEXT.reporter + ": " + from,
+    TEXT.reason + ": " + (report.reason || ""),
+    report.createdUtc || report.createdAt || ""
+   ]));
+   if (!report.resolved && report.status !== "resolved") {
+    const button = make("button", TEXT.resolve);
+    button.type = "button";
+    button.addEventListener("click", async function(){
+     const reason = window.prompt(TEXT.reasonPrompt);
+     if (!reason || !reason.trim()) return;
+     if (await postJson("/api/admin/reports/resolve", {id: report.id, reason: reason.trim()})) loadReports();
+    });
+    li.appendChild(button);
+   }
+   list.appendChild(li);
+  });
+  return reports.length;
+ });
+}
+function loadLibrary() {
+ return loadList("/api/library/items", "library-list", "library-empty", TEXT.libraryEmpty, function(data, list){
+  const items = data.items || data.library || [];
+  items.forEach(function(item){
+   const li = document.createElement("li");
+   const owner = item.owner || item.account || "";
+   li.appendChild(itemMain(item.name || item.title || String(item.id), [
+    TEXT.owner + ": " + owner,
+    item.mode !== undefined ? String(item.mode) : (item.kind || ""),
+    item.hidden ? TEXT.hidden : ""
+   ]));
+   const actions = make("div", "", "flex");
+   function libraryButton(label, className, url, confirmText) {
+    const button = make("button", label, className);
+    button.type = "button";
+    button.addEventListener("click", async function(){
+     const reason = window.prompt(TEXT.reasonPrompt);
+     if (!reason || !reason.trim()) return;
+     if (!window.confirm(confirmText)) return;
+     if (await postJson(url, {id: item.id, reason: reason.trim()})) loadLibrary();
+    });
+    actions.appendChild(button);
+   }
+   if (!item.hidden && item.canHide) libraryButton(TEXT.hide, "danger", "/api/library/hide", TEXT.confirmHide);
+   if (item.canRepublish) libraryButton(TEXT.republish, "", "/api/library/republish", TEXT.confirmRepublish);
+   if (item.canDelete) libraryButton(TEXT.deleteLibrary, "danger", "/api/library/delete", TEXT.confirmDeleteLibrary);
+   if (actions.children.length) li.appendChild(actions);
+   list.appendChild(li);
+  });
+  return items.length;
+ });
+}
+function attendeeName(entry) {
+ return typeof entry === "string" ? entry : (entry.account || "");
+}
+function formatEventDate(value) {
+ if (!value) return "";
+ const date = new Date(value);
+ return isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+async function shareEventToX(event) {
+ const popup = window.open("", "_blank");
+ let inviteUrl = "";
+ try {
+  const starts = new Date(event.startsUtc);
+  let ttlHours = 24;
+  if (!isNaN(starts.getTime())) {
+   ttlHours = Math.min(168, Math.max(1, Math.ceil((starts.getTime() - Date.now()) / 3600000) + 2));
+  }
+  const res = await fetch("/api/invites", {method: "POST", headers: {"Content-Type": "application/json"},
+   body: JSON.stringify({worldSlug: event.worldSlug, ttlHours: ttlHours, csrf: CSRF_TOKEN})});
+  const data = await res.json().catch(function(){ return {}; });
+  if (res.ok && data.url) inviteUrl = data.url;
+ } catch (err) {}
+ const lines = [event.title || ""];
+ if (event.startsUtc) lines.push(formatEventDate(event.startsUtc));
+ const place = (event.worldName || event.worldSlug || "") + (event.address ? " " + event.address : "");
+ if (place.trim()) lines.push(place.trim());
+ if (event.description) lines.push(event.description);
+ if (inviteUrl) lines.push(inviteUrl);
+ const shareUrl = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(lines.join("\n"));
+ if (popup) popup.location.href = shareUrl; else window.open(shareUrl, "_blank");
+}
+function loadEvents() {
+ return loadList("/api/events", "event-list", "event-empty", TEXT.eventsEmpty, function(data, list){
+  const events = data.events || [];
+  events.forEach(function(event){
+   const attendees = (event.attendees || []).map(attendeeName).filter(function(name){ return name; });
+   const li = document.createElement("li");
+   li.appendChild(itemMain(event.title || "", [
+    formatEventDate(event.startsUtc),
+    (event.worldName || event.worldSlug || "") + (event.address ? " · " + event.address : ""),
+    event.description || "",
+    event.createdBy ? TEXT.eventsCreatedBy + ": " + event.createdBy : "",
+    TEXT.eventsAttendees + ": " + (attendees.length ? attendees.join(", ") : "0")
+   ]));
+   const actions = make("div", "", "flex");
+   const joined = attendees.indexOf(MY_ACCOUNT) !== -1;
+   const rsvpButton = make("button", joined ? TEXT.eventsLeave : TEXT.eventsJoin, joined ? "secondary" : "");
+   rsvpButton.type = "button";
+   rsvpButton.addEventListener("click", async function(){
+    if (await postJson("/api/events/rsvp", {id: event.id, join: !joined})) loadEvents();
+   });
+   actions.appendChild(rsvpButton);
+   const shareButton = make("button", TEXT.eventsShareX, "secondary");
+   shareButton.type = "button";
+   shareButton.addEventListener("click", function(){ shareEventToX(event); });
+   actions.appendChild(shareButton);
+   if (event.createdBy && event.createdBy === MY_ACCOUNT) {
+    const deleteButton = make("button", TEXT.eventsDelete, "danger");
+    deleteButton.type = "button";
+    deleteButton.addEventListener("click", async function(){
+     if (await postJson("/api/events/delete", {id: event.id})) loadEvents();
+    });
+    actions.appendChild(deleteButton);
+   }
+   li.appendChild(actions);
+   list.appendChild(li);
+  });
+  return events.length;
+ });
+}
+const eventForm = document.getElementById("event-form");
+if (eventForm) eventForm.addEventListener("submit", async function(event){
+ event.preventDefault();
+ const starts = new Date(document.getElementById("event-starts").value);
+ const created = await postJson("/api/events", {
+  title: document.getElementById("event-title").value,
+  description: document.getElementById("event-description").value,
+  worldSlug: document.getElementById("event-world").value,
+  startsUtc: isNaN(starts.getTime()) ? "" : starts.toISOString()
+ });
+ if (created) { eventForm.reset(); loadEvents(); }
+});
+async function kickPlayer(uuid) {
+ const reason = window.prompt(TEXT.reasonPrompt);
+ if (!reason || !reason.trim()) return;
+ if (!window.confirm(TEXT.confirmKick)) return;
+ if (await postJson("/api/admin/players/kick", {uuid: uuid, reason: reason.trim()})) loadPlayers();
+}
+async function loadMotd() {
+ if (!IS_ADMIN) return;
+ const input = document.getElementById("motd-text");
+ if (!input) return;
+ try {
+  const res = await fetch("/api/admin/motd");
+  const data = await res.json().catch(function(){ return {}; });
+  if (!res.ok) { status(failText(res, data), true); return; }
+  input.value = data.motd || "";
+ } catch (err) {
+  status(TEXT.error, true);
+ }
+}
+function reviewMotd() {
+ const motd = document.getElementById("motd-text").value;
+ const reason = document.getElementById("motd-reason").value.trim();
+ if (!reason) { status(TEXT.error, true); return; }
+ showConfirm("motd-confirm", [
+  TEXT.motdLabel + ": " + motd,
+  TEXT.reason + ": " + reason
+ ], async function(){
+  if (await postJson("/api/admin/motd", {motd: motd, reason: reason})) {
+   document.getElementById("motd-reason").value = "";
+   loadMotd();
+  }
+ });
+}
+function loadSuspensions() {
+ return loadList("/api/admin/suspensions", "suspension-list", "suspension-empty", TEXT.suspensionsEmpty, function(data, list){
+  const rows = data.suspensions || [];
+  rows.forEach(function(row){
+   const li = document.createElement("li");
+   const target = row.target || row.account || "";
+   li.appendChild(itemMain(target, [
+    scopeLabel(row.scope || "*"),
+    row.expiresUtc ? TEXT.expires + ": " + row.expiresUtc : "",
+    row.reason ? TEXT.reason + ": " + row.reason : ""
+   ]));
+   const button = make("button", TEXT.removeSuspension, "secondary");
+   button.type = "button";
+   button.addEventListener("click", async function(){
+    const reason = window.prompt(TEXT.reasonPrompt);
+    if (!reason || !reason.trim()) return;
+    if (!window.confirm(TEXT.confirmRemove)) return;
+    if (await postJson("/api/admin/suspensions/remove", {target: target, scope: row.scope || "*", reason: reason.trim()})) loadSuspensions();
+   });
+   li.appendChild(button);
+   list.appendChild(li);
+  });
+  return rows.length;
+ });
+}
+function reviewSuspension() {
+ const target = document.getElementById("suspend-target").value.trim();
+ const scope = document.getElementById("suspend-scope").value.trim();
+ const hoursValue = document.getElementById("suspend-hours").value;
+ const hours = hoursValue === "" ? null : Number(hoursValue);
+ const reason = document.getElementById("suspend-reason").value.trim();
+ if (!target || !scope || !reason) { status(TEXT.error, true); return; }
+ const durationText = document.getElementById("suspend-hours").selectedOptions[0].textContent;
+ showConfirm("suspend-confirm", [
+  TEXT.target + ": " + target,
+  scopeLabel(scope),
+  TEXT.duration + ": " + durationText,
+  TEXT.reason + ": " + reason
+ ], async function(){
+  if (await postJson("/api/admin/suspensions/set", {target: target, scope: scope, hours: hours, reason: reason})) loadSuspensions();
+ });
+}
+let ROLE_ROWS = [];
+function normalizeRoleRows(data) {
+ let rows = data.roles || data.entries || [];
+ if (!rows.length && data.accounts) {
+  data.accounts.forEach(function(entry){
+   if (entry.global && entry.global !== "member") rows.push({account: entry.account, scope: "*", role: entry.global});
+   Object.keys(entry.worlds || {}).forEach(function(slug){
+    rows.push({account: entry.account, scope: slug, role: entry.worlds[slug]});
+   });
+  });
+ }
+ return rows.filter(function(row){ return row.role === "admin" || row.role === "moderator"; });
+}
+function knownScopes(rows) {
+ const scopes = [{slug: "*", name: TEXT.globalScope}];
+ document.querySelectorAll("#scope-list option").forEach(function(option){
+  if (option.value && option.value !== "*" && !scopes.some(function(scope){ return scope.slug === option.value; })) {
+   scopes.push({slug: option.value, name: option.textContent.trim() || option.value});
+  }
+ });
+ rows.forEach(function(row){
+  const slug = row.scope || "*";
+  if (!scopes.some(function(scope){ return scope.slug === slug; })) scopes.push({slug: slug, name: slug});
+ });
+ return scopes;
+}
+function roleGroup(title, rows) {
+ const group = make("div", "", "role-group");
+ group.appendChild(make("h4", title + " (" + rows.length + ")"));
+ const list = document.createElement("ul");
+ if (!rows.length) {
+  const li = document.createElement("li");
+  li.appendChild(make("span", TEXT.groupEmpty, "muted"));
+  list.appendChild(li);
+ }
+ rows.slice().sort(function(a, b){ return String(a.account || "").localeCompare(String(b.account || "")); }).forEach(function(row){
+  const li = document.createElement("li");
+  li.appendChild(itemMain(row.account || row.target || "", [
+   row.source === "environment" ? TEXT.sourceEnvironment : ""
+  ]));
+  list.appendChild(li);
+ });
+ group.appendChild(list);
+ return group;
+}
+function renderRoleGroups(rows) {
+ const container = document.getElementById("role-groups");
+ container.innerHTML = "";
+ knownScopes(rows).forEach(function(scope){
+  const inScope = rows.filter(function(row){ return (row.scope || "*") === scope.slug; });
+  const section = make("div", "", "role-scope");
+  section.appendChild(make("h3", scope.slug === "*" ? scope.name : scope.name + " (" + scope.slug + ")"));
+  const groups = make("div", "", "role-groups");
+  groups.appendChild(roleGroup(TEXT.admin, inScope.filter(function(row){ return row.role === "admin"; })));
+  groups.appendChild(roleGroup(TEXT.moderator, inScope.filter(function(row){ return row.role === "moderator"; })));
+  const memberGroup = make("div", "", "role-group");
+  memberGroup.appendChild(make("h4", TEXT.member));
+  memberGroup.appendChild(make("p", TEXT.memberNote, "muted"));
+  groups.appendChild(memberGroup);
+  section.appendChild(groups);
+  container.appendChild(section);
+ });
+}
+async function loadRoles() {
+ const empty = document.getElementById("role-empty");
+ try {
+  const res = await fetch("/api/admin/roles");
+  const data = await res.json().catch(function(){ return {}; });
+  if (!res.ok) { empty.textContent = failText(res, data); empty.style.display = "block"; return; }
+  ROLE_ROWS = normalizeRoleRows(data);
+  renderRoleGroups(ROLE_ROWS);
+  empty.textContent = ROLE_ROWS.length ? "" : TEXT.rolesEmpty;
+  empty.style.display = ROLE_ROWS.length ? "none" : "block";
+ } catch (err) {
+  empty.textContent = TEXT.error;
+  empty.style.display = "block";
+ }
+}
+function accountRoleBadges(account) {
+ const badges = [];
+ const scopes = knownScopes(ROLE_ROWS);
+ scopes.forEach(function(scope){
+  const row = ROLE_ROWS.find(function(entry){
+   return (entry.scope || "*") === scope.slug &&
+    String(entry.account || "").toLocaleLowerCase() === account.toLocaleLowerCase();
+  });
+  if (scope.slug === "*" || row) {
+   badges.push(scope.name + ": " + roleLabel(row ? row.role : "member"));
+  }
+ });
+ return badges;
+}
+async function searchMembers() {
+ const query = document.getElementById("member-search").value.trim();
+ const list = document.getElementById("member-results");
+ const empty = document.getElementById("member-empty");
+ list.innerHTML = "";
+ if (query.length < 2) { empty.textContent = TEXT.memberSearchHint; return; }
+ try {
+  const res = await fetch("/api/accounts/search", {method: "POST", headers: {"Content-Type": "application/json"},
+   body: JSON.stringify({query: query, csrf: CSRF_TOKEN})});
+  const data = await res.json().catch(function(){ return {}; });
+  if (!res.ok) { empty.textContent = failText(res, data); return; }
+  const accounts = data.accounts || [];
+  accounts.forEach(function(account){
+   const li = document.createElement("li");
+   li.appendChild(itemMain(account, []));
+   const badges = make("span", "", "flex");
+   accountRoleBadges(account).forEach(function(label){ badges.appendChild(make("span", label, "badge")); });
+   li.appendChild(badges);
+   list.appendChild(li);
+  });
+  empty.textContent = accounts.length ? "" : TEXT.memberSearchEmpty;
+ } catch (err) {
+  empty.textContent = TEXT.error;
+ }
+}
+const memberSearch = document.getElementById("member-search");
+if (memberSearch) memberSearch.addEventListener("keydown", function(event){
+ if (event.key === "Enter") searchMembers();
+});
+function reviewGrant() {
+ const target = document.getElementById("grant-target").value.trim();
+ const scope = document.getElementById("grant-scope").value.trim();
+ const role = document.getElementById("grant-role").value;
+ const reason = document.getElementById("grant-reason").value.trim();
+ if (!target || !scope || !reason) { status(TEXT.error, true); return; }
+ showConfirm("grant-confirm", [
+  TEXT.target + ": " + target,
+  scopeLabel(scope),
+  TEXT.role + ": " + roleLabel(role),
+  TEXT.reason + ": " + reason
+ ], async function(){
+  if (await postJson("/api/admin/roles/set", {target: target, scope: scope, role: role, reason: reason})) loadRoles();
+ });
+}
+function loadAudit() {
+ return loadList("/api/admin/audit", "audit-list", "audit-empty", TEXT.auditEmpty, function(data, list){
+  const rows = data.entries || data.audit || data.logs || [];
+  rows.forEach(function(row){
+   const li = document.createElement("li");
+   li.appendChild(itemMain(row.action || "", [
+    TEXT.actor + ": " + (row.actor || ""),
+    row.target ? TEXT.target + ": " + row.target : "",
+    row.scope ? scopeLabel(row.scope) : "",
+    row.reason ? TEXT.reason + ": " + row.reason : "",
+    row.createdUtc || row.createdAt || ""
+   ]));
+   list.appendChild(li);
+  });
+  return rows.length;
+ });
+}
+async function loadPlayers() {
+ const el = document.getElementById("players-container");
+ const res = await apiCall("/admin/players", "GET");
+ if (!res) { el.textContent = TEXT.error; return; }
+ el.innerHTML = await res.text();
+ document.getElementById("player-filter").dispatchEvent(new Event("input"));
+}
+async function loadWorlds() {
+ const el = document.getElementById("worlds-container");
+ const res = await apiCall("/admin/worlds", "GET");
+ if (!res) { el.textContent = TEXT.error; return; }
+ el.innerHTML = await res.text();
+ if (!IS_ADMIN) el.querySelectorAll("button.danger").forEach(function(b){ b.remove(); });
+}
+async function sendAnnounce() {
+ const input = document.getElementById("announce-msg");
+ const message = input.value.trim();
+ if (!message) { status(TEXT.error, true); return; }
+ if (await apiCall("/admin/announce", "POST", {message: message})) { input.value = ""; status(TEXT.done); }
+}
+async function sendPlayerAnnounce(uuid) {
+ const message = window.prompt("{{ i18n.perm_announce_placeholder }}");
+ if (!message || !message.trim()) return;
+ if (await apiCall("/admin/announce/" + encodeURIComponent(uuid), "POST", {message: message.trim()})) status(TEXT.done);
+}
+function validUrl(id) {
+ const value = document.getElementById(id).value.trim();
+ try {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol)) throw Error();
+  return value;
+ } catch (err) { return null; }
+}
+async function loadWorldSubmit() {
+ const url = validUrl("load-url");
+ if (!url) { status(TEXT.error, true); return; }
+ const payload = {url: url, password: document.getElementById("load-password").value || null,
+  persistent: document.getElementById("load-persistent").checked,
+  strategy: document.querySelector('input[name="load-strategy"]:checked').value};
+ if (await apiCall("/admin/worlds/load", "POST", payload)) { status(TEXT.done); loadWorlds(); }
+}
+async function switchWorldSubmit() {
+ const url = validUrl("switch-url");
+ const delay = Number(document.getElementById("switch-delay").value);
+ if (!url || !Number.isInteger(delay) || delay < 0 || delay > 300) { status(TEXT.error, true); return; }
+ const payload = {url: url, password: null, persistent: false,
+  strategy: document.querySelector('input[name="switch-strategy"]:checked').value,
+  announce: document.getElementById("switch-announce").value || null, delay: delay};
+ if (await apiCall("/admin/worlds/switch", "POST", payload)) status(TEXT.done);
+}
+async function deleteWorld(id) {
+ if (!window.confirm(TEXT.confirmClear)) return;
+ if (await apiCall("/admin/worlds/" + encodeURIComponent(id), "DELETE")) { status(TEXT.done); loadWorlds(); }
+}
+async function clearWorlds() {
+ if (!window.confirm(TEXT.confirmClear)) return;
+ if (await apiCall("/admin/worlds/clear", "DELETE")) { status(TEXT.done); loadWorlds(); }
+}
+const playerFilter = document.getElementById("player-filter");
+if (playerFilter) playerFilter.addEventListener("input", function(e){
+ const q = e.target.value.toLocaleLowerCase();
+ document.querySelectorAll("#players-container tbody tr").forEach(function(tr){
+  tr.hidden = !tr.textContent.toLocaleLowerCase().includes(q);
+ });
+});
+const IS_MODERATOR = {% if is_moderator %}true{% else %}false{% endif %};
+loadLibrary();
+loadEvents();
+if (IS_ADMIN) loadMotd();
+if (IS_MODERATOR) {
+ loadReports();
+ loadSuspensions();
+ loadRoles();
+ loadAudit();
+ loadPlayers();
+ loadWorlds();
+ setInterval(function(){ loadPlayers(); loadWorlds(); }, 15000);
+}
+</script>
+</body>
+</html>

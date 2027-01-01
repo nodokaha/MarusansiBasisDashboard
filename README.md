@@ -9,7 +9,7 @@ credential approvals, and Authentik (OIDC) sign-in.
 ## Features
 
 - Live server health monitor with player count, capacity, version, traffic counters, and timestamps.
-- Admin panel for connected-player lookup, direct announcements, world loading/unloading, synchronized world switching, and broadcast announcements. **See the security note below: `/admin` has no visitor authentication.**
+- Server Actions page (`/admin/permissions`, sign-in required): every signed-in user sees only the actions available to them. Members see library items and events: they can hide, republish, and delete the library items the server allows them to act on, and every signed-in user, members included, can create events, join or leave events, and delete events they created, and post an event announcement to X with an invite link. Moderators and admins also see reports, announcements, connected players (with a kick button), loaded worlds, suspensions, roles grouped by whole server and by world into admins, moderators, and members (members are checked with account search, up to 20 results, instead of listing every account), and the audit log. Admins also get role grants, MOTD changes, and world loading/unloading, synchronized world switching, and clearing worlds. The old `/admin` page is removed; `/admin` redirects to `/admin/permissions`.
 - AccountServ sign-in (`/login`) separated from upload (`/upload`): sign in once with an AccountServ account, then upload `.bee` bundles (avatar / world / prop) into the server's default library. The password never leaves the browser; it computes the AccountServ proof with WebCrypto. The session lasts 12 hours (bridge-side, HttpOnly cookie).
 - My page (`/mypage`, sign-in required): account name, sign-in status, links to upload and approvals, user search by account name, and friend add/list/remove. Friends are stored on the AccountServ account.
 - Friend presence and invites: with `INVITE_WORLDS` set, the friend list shows which world each friend is in (or offline; a world whose player API cannot be reached is shown as status unknown, not offline). Create an invite link for a chosen world, addressed to a friend or open to anyone with the link; list invites you received (with the server address to copy) and invites you created, and revoke your invites. The invite link opens a public page (`/invite/<token>`) showing who invited you, the world, the server address with a copy button, the expiry, and how to join; an expired, revoked, or unknown link shows an explanation instead.
@@ -24,6 +24,7 @@ credential approvals, and Authentik (OIDC) sign-in.
 - Japanese and English interface. The language follows the browser language automatically.
 - Player search, responsive tables, optional five-second auto-refresh, URL/delay validation, and visible request-error feedback.
 - Docker image and Docker Compose deployment support.
+- Post to X: each event has a button that creates an invite link and opens a post with the event name, time, and link.
 
 The AccountServ-backed pages (`/login`, `/upload`, `/approvals`, Authentik
 sign-in, `/.well-known/*`) need the AccountServ web bridge on the Basis
@@ -43,7 +44,16 @@ https://sankaku-dash.marusankakusikakuonline.com/ (AccountServ pages enabled)
 - `/` — health dashboard
 - `/api/health` — HTML health card
 - `/api/health/json` — JSON health data
-- `/admin` — administrative panel (**no visitor authentication**, see Security)
+- `/admin` — redirects to `/admin/permissions`
+- `/admin/permissions` — Server Actions page (sign-in required; only permitted actions are shown, role grants and world operations are admin only)
+- `/api/admin/roles`, `/api/admin/roles/set` — role list and role grant/change (moderator or above to view, admin to change, CSRF)
+- `/api/admin/reports`, `/api/admin/reports/resolve` — report list and mark resolved (moderator or above; resolve needs CSRF and a reason)
+- `/api/admin/suspensions`, `/api/admin/suspensions/set`, `/api/admin/suspensions/remove` — suspension list, suspend, and remove (moderator or above; changes need CSRF and a reason)
+- `/api/admin/audit` — audit log (moderator or above; moderators see their own actions)
+- `/api/admin/players/kick` — kick a connected player by UUID (moderator or above; CSRF and a reason)
+- `/api/admin/motd` — read (`GET`) and change (`POST`, CSRF and a reason; up to 256 characters, empty clears it) the world MOTD (admin only)
+- `/api/library/items`, `/api/library/hide`, `/api/library/republish`, `/api/library/delete` — library items and hiding, republishing, or deleting an item (sign-in required; changes need CSRF and a reason. Each item carries `canHide`, `canRepublish`, and `canDelete` flags, and the page shows a button only where the flag allows it)
+- `/api/me/roles` — your roles (sign-in required)
 - `/login` — AccountServ sign-in (account name + password)
 - `/logout` — end the web session
 - `/mypage` — account, sign-in status, upload/approvals links, notifications, user search, friends with presence, invites, profile, blocks, world list, events (sign-in required)
@@ -104,13 +114,17 @@ docker compose logs -f marusansi-basis-dashboard
 
 ## Security
 
-**`/admin` has no visitor authentication.** Anyone who can reach
-the dashboard can open the admin panel and issue commands to the Basis
-Server (announcements, world load/switch/clear). Do not expose the
-dashboard to the public internet without an authentication layer and HTTPS
-(for example, an authenticated reverse proxy or private VPN). `API_BEARER_TOKEN` only authenticates
-dashboard-to-Basis API requests; it does **not** authenticate visitors, and
-its built-in default (`default_token`) must always be overridden.
+The Server Actions page requires a live AccountServ web session and shows
+only the actions the signed-in user's role allows. Its moderation APIs
+require a moderator or admin role. Kicking a player requires a moderator or admin role. Role grants, MOTD
+changes, and world operations (load, switch, clear, unload) require an
+admin role. State-changing requests
+need the CSRF token and a same-site Origin. The bridge decides the final
+permission for every action and returns 403 when permission is insufficient;
+the dashboard shows that as an insufficient-permission message.
+`API_BEARER_TOKEN` authenticates dashboard-to-Basis API requests and its
+built-in default (`default_token`) must always be overridden. Serve the
+dashboard over HTTPS.
 
 The AccountServ pages are separate: `/upload` and `/approvals` require a
 live AccountServ web session, state-changing requests need the CSRF token
@@ -131,8 +145,22 @@ cargo test
 cargo run
 ```
 
-End-to-end coverage for the AccountServ pages (login/upload separation:
-18 cases; equivalence credentials and Authentik stub: 35 cases) runs
-against a stub Authentik. Verify a live Authentik connection,
-real-browser operation, and in-server identified/role reflection in your
-own deployment.
+The Server Actions page uses these bridge endpoints, all
+`POST` with the `X-Bridge-Secret` header. `actor` is the signed-in account.
+`scope` is `*` for the whole server or a world slug. `role` is `admin`,
+`moderator`, or `member`.
+
+- `/internal/roles/get` — `{account}` returns `{global, worlds}` where `worlds` maps a world slug to a role
+- `/internal/roles/list` — `{actor}`
+- `/internal/roles/set` — `{actor, target, scope, role, reason}`
+- `/internal/reports/list` — `{actor}`; `/internal/reports/resolve` — `{actor, id, reason}`
+- `/internal/audit/list` — `{actor}`
+- `/internal/suspensions/list` — `{actor}`; `/internal/suspensions/set` — `{actor, target, scope, hours, reason}` where `hours` is `1`, `24`, `168`, `720`, or `null` for no expiry; `/internal/suspensions/remove` — `{actor, target, scope, reason}`
+- `/internal/library/list` — `{actor}` returns `{items: [{id, name, owner, mode, hidden, canHide, canRepublish, canDelete}]}`
+- `/internal/library/hide` — `{actor, id, reason}` hides the item and records the reason in the audit log
+- `/internal/library/republish` — `{actor, id, reason}` republishes a hidden item
+- `/internal/library/delete` — `{actor, id, reason}` deletes the item
+- `/internal/players/kick` — `{actor, uuid, reason}` kicks the connected player with that UUID
+- `/internal/motd/get` — `{actor}` returns `{motd}`; `/internal/motd/set` — `{actor, motd, reason}` changes the world MOTD
+
+Announcements from the page use the Basis admin API (`/api/announce`).
